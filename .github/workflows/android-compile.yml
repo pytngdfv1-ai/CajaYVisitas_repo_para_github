@@ -1,0 +1,256 @@
+name: Compilar APK en la Nube
+on:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Descargar codigo base
+        uses: actions/checkout@v4
+      - name: Configurar Java 17 (JDK)
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'zulu'
+          java-version: '17'
+      - name: Instalar Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 18
+      - name: Configurar Entorno de Gradle
+        uses: gradle/actions/setup-gradle@v4
+      - name: Aceptar Licencias de Android SDK
+        run: |
+          yes | ${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager --licenses || true
+      - name: Inicializar y Compilar Wrapper de Capacitor
+        run: |
+          mkdir ../temp_web
+          cp -r ./* ../temp_web/ 2>/dev/null || true
+          rm -rf * .github
+          npm init -y
+          npm install @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6 @capacitor/filesystem@6
+          mkdir www
+          cp -r ../temp_web/* ./www/ 2>/dev/null || true
+          rm -rf www/node_modules www/package.json www/package-lock.json ../temp_web
+
+          # Inicializar Capacitor y agregar Android
+          npx cap init "Caja y Visitas" "com.miempresa.cajayvisitas" --web-dir=www
+          npx cap add android
+          npx cap sync android
+      - name: Agregar mirror de Maven Central (Aliyun) para evitar 429
+        run: |
+          sed -i '/mavenCentral()/a\        maven { url "https://maven.aliyun.com/repository/public" }' android/build.gradle
+          sed -i '/mavenCentral()/a\        maven { url "https://maven.aliyun.com/repository/public" }' android/app/build.gradle
+          echo "✅ Mirrors agregados a build.gradle"
+      - name: Copiar icono personalizado
+        run: |
+          mkdir -p android/app/src/main/res/mipmap-{ldpi,mdpi,hdpi,xhdpi,xxhdpi,xxxhdpi}
+          for density in ldpi mdpi hdpi xhdpi xxhdpi xxxhdpi; do
+            cp -f icon.png "android/app/src/main/res/mipmap-${density}/ic_launcher.png"
+            cp -f icon.png "android/app/src/main/res/mipmap-${density}/ic_launcher_round.png"
+          done
+          echo "✅ Icono copiado en todas las densidades"
+      - name: Sincronizar Capacitor (para reflejar cambios)
+        run: |
+          npx cap sync android
+      - name: Agregar plugin nativo SaveFilePlugin + puente AndroidApp
+        run: |
+          PKG_DIR="android/app/src/main/java/com/miempresa/cajayvisitas"
+          mkdir -p "$PKG_DIR"
+
+          printf '%s\n' \
+            'package com.miempresa.cajayvisitas;' \
+            '' \
+            'import android.app.Activity;' \
+            'import android.content.Context;' \
+            'import android.content.Intent;' \
+            'import android.net.Uri;' \
+            'import androidx.activity.result.ActivityResult;' \
+            'import com.getcapacitor.JSObject;' \
+            'import com.getcapacitor.Plugin;' \
+            'import com.getcapacitor.PluginCall;' \
+            'import com.getcapacitor.PluginMethod;' \
+            'import com.getcapacitor.annotation.ActivityCallback;' \
+            'import com.getcapacitor.annotation.CapacitorPlugin;' \
+            '' \
+            'import java.io.File;' \
+            'import java.io.FileInputStream;' \
+            'import java.io.InputStream;' \
+            'import java.io.OutputStream;' \
+            'import java.io.BufferedReader;' \
+            'import java.io.InputStreamReader;' \
+            'import java.nio.charset.StandardCharsets;' \
+            '' \
+            '@CapacitorPlugin(name = "SaveFilePlugin")' \
+            'public class SaveFilePlugin extends Plugin {' \
+            '' \
+            '    @PluginMethod' \
+            '    public void saveFile(PluginCall call) {' \
+            '        String fileName = call.getString("fileName", "backup.json");' \
+            '        String tempFilePath = call.getString("tempFilePath", "");' \
+            '        String mimeType = call.getString("mimeType", "application/json");' \
+            '' \
+            '        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);' \
+            '        intent.addCategory(Intent.CATEGORY_OPENABLE);' \
+            '        intent.setType(mimeType);' \
+            '        intent.putExtra(Intent.EXTRA_TITLE, fileName);' \
+            '        intent.putExtra("tempFilePath", tempFilePath);' \
+            '' \
+            '        startActivityForResult(call, intent, "handleSaveResult");' \
+            '    }' \
+            '' \
+            '    @ActivityCallback' \
+            '    private void handleSaveResult(PluginCall call, ActivityResult result) {' \
+            '        if (call == null) return;' \
+            '        if (result.getResultCode() != Activity.RESULT_OK) {' \
+            '            call.reject("cancelado");' \
+            '            return;' \
+            '        }' \
+            '        Intent data = result.getData();' \
+            '        if (data == null || data.getData() == null) {' \
+            '            call.reject("cancelado");' \
+            '            return;' \
+            '        }' \
+            '        Uri destUri = data.getData();' \
+            '        String tempFilePath = call.getString("tempFilePath", "");' \
+            '        try {' \
+            '            Context context = getContext();' \
+            '            File tempFile = null;' \
+            '            if (tempFilePath.startsWith("file://")) {' \
+            '                tempFile = new File(tempFilePath.substring(7));' \
+            '            } else if (tempFilePath.startsWith("cache://")) {' \
+            '                String relativePath = tempFilePath.replace("cache://", "");' \
+            '                tempFile = new File(context.getCacheDir(), relativePath);' \
+            '            } else if (tempFilePath.startsWith("/")) {' \
+            '                tempFile = new File(tempFilePath);' \
+            '            } else {' \
+            '                tempFile = new File(context.getCacheDir(), tempFilePath);' \
+            '            }' \
+            '            if (tempFile == null || !tempFile.exists()) {' \
+            '                call.reject("Archivo temporal no encontrado: " + tempFilePath);' \
+            '                return;' \
+            '            }' \
+            '            try (FileInputStream fis = new FileInputStream(tempFile);' \
+            '                 OutputStream os = context.getContentResolver().openOutputStream(destUri)) {' \
+            '                if (os != null) {' \
+            '                    byte[] buffer = new byte[8192];' \
+            '                    int bytesRead;' \
+            '                    while ((bytesRead = fis.read(buffer)) != -1) {' \
+            '                        os.write(buffer, 0, bytesRead);' \
+            '                    }' \
+            '                    os.flush();' \
+            '                }' \
+            '            }' \
+            '            tempFile.delete();' \
+            '            JSObject ret = new JSObject();' \
+            '            ret.put("saved", true);' \
+            '            ret.put("uri", destUri.toString());' \
+            '            call.resolve(ret);' \
+            '        } catch (Exception e) {' \
+            '            call.reject("Error al copiar archivo: " + e.getMessage());' \
+            '        }' \
+            '    }' \
+            '' \
+            '    @PluginMethod' \
+            '    public void openFile(PluginCall call) {' \
+            '        String mimeType = call.getString("mimeType", "application/json");' \
+            '        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);' \
+            '        intent.addCategory(Intent.CATEGORY_OPENABLE);' \
+            '        intent.setType(mimeType);' \
+            '        intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, false);' \
+            '        startActivityForResult(call, intent, "handleOpenResult");' \
+            '    }' \
+            '' \
+            '    @ActivityCallback' \
+            '    private void handleOpenResult(PluginCall call, ActivityResult result) {' \
+            '        if (call == null) return;' \
+            '        if (result.getResultCode() != Activity.RESULT_OK) {' \
+            '            call.reject("cancelado");' \
+            '            return;' \
+            '        }' \
+            '        Intent data = result.getData();' \
+            '        if (data == null || data.getData() == null) {' \
+            '            call.reject("cancelado");' \
+            '            return;' \
+            '        }' \
+            '        Uri fileUri = data.getData();' \
+            '        try {' \
+            '            Context context = getContext();' \
+            '            InputStream inputStream = context.getContentResolver().openInputStream(fileUri);' \
+            '            if (inputStream == null) {' \
+            '                call.reject("No se pudo abrir el archivo");' \
+            '                return;' \
+            '            }' \
+            '            BufferedReader reader = new BufferedReader(' \
+            '                    new InputStreamReader(inputStream, StandardCharsets.UTF_8));' \
+            '            StringBuilder stringBuilder = new StringBuilder();' \
+            '            String line;' \
+            '            while ((line = reader.readLine()) != null) {' \
+            '                stringBuilder.append(line);' \
+            '            }' \
+            '            reader.close();' \
+            '            inputStream.close();' \
+            '            String content = stringBuilder.toString();' \
+            '            JSObject ret = new JSObject();' \
+            '            ret.put("content", content);' \
+            '            ret.put("uri", fileUri.toString());' \
+            '            call.resolve(ret);' \
+            '        } catch (Exception e) {' \
+            '            call.reject("Error al leer el archivo: " + e.getMessage());' \
+            '        }' \
+            '    }' \
+            '}' > "$PKG_DIR/SaveFilePlugin.java"
+
+          printf '%s\n' \
+            'package com.miempresa.cajayvisitas;' \
+            '' \
+            'import android.os.Bundle;' \
+            'import android.os.Environment;' \
+            'import android.webkit.JavascriptInterface;' \
+            'import android.webkit.WebView;' \
+            'import android.widget.Toast;' \
+            'import com.getcapacitor.BridgeActivity;' \
+            'import java.io.File;' \
+            'import java.io.FileWriter;' \
+            '' \
+            'public class MainActivity extends BridgeActivity {' \
+            '    @Override' \
+            '    public void onCreate(Bundle savedInstanceState) {' \
+            '        registerPlugin(SaveFilePlugin.class);' \
+            '        super.onCreate(savedInstanceState);' \
+            '    }' \
+            '' \
+            '    @Override' \
+            '    public void onStart() {' \
+            '        super.onStart();' \
+            '        WebView webView = this.bridge.getWebView();' \
+            '        final MainActivity context = this;' \
+            '        webView.addJavascriptInterface(new Object() {' \
+            '            @JavascriptInterface' \
+            '            public void guardarJSON(String filename, String content) {' \
+            '                try {' \
+            '                    File path = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);' \
+            '                    File file = new File(path, filename);' \
+            '                    FileWriter writer = new FileWriter(file);' \
+            '                    writer.append(content);' \
+            '                    writer.flush();' \
+            '                    writer.close();' \
+            '                    runOnUiThread(() -> Toast.makeText(context, "Guardado en Descargas", Toast.LENGTH_LONG).show());' \
+            '                } catch (Exception e) {}' \
+            '            }' \
+            '        }, "AndroidApp");' \
+            '    }' \
+            '}' > "$PKG_DIR/MainActivity.java"
+
+          echo "✅ SaveFilePlugin.java creado con openFile"
+          echo "✅ MainActivity.java creado (con SaveFilePlugin + puente AndroidApp)"
+      - name: Compilar APK Final (Gradle)
+        run: |
+          cd android
+          chmod +x gradlew
+          ./gradlew clean
+          ./gradlew assembleDebug --no-daemon --refresh-dependencies
+      - name: Subir APK como Artefacto Descargable
+        uses: actions/upload-artifact@v4
+        with:
+          name: CajaYVisitas-APK-Listo
+          path: android/app/build/outputs/apk/debug/app-debug.apk
