@@ -48,7 +48,11 @@ jobs:
             cp -f www/icon.png "android/app/src/main/res/mipmap-${density}/ic_launcher.png"
             cp -f www/icon.png "android/app/src/main/res/mipmap-${density}/ic_launcher_round.png"
           done
-          echo "✅ Icono copiado en todas las densidades"
+          # Eliminar los iconos adaptativos (Android 8+/API26+): si se dejan, el sistema los
+          # prioriza por sobre los .png de arriba y se sigue viendo el logo por defecto de Capacitor.
+          rm -f android/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml
+          rm -f android/app/src/main/res/mipmap-anydpi-v26/ic_launcher_round.xml
+          echo "✅ Icono copiado en todas las densidades (y desactivado el icono adaptativo por defecto)"
       - name: Sincronizar Capacitor (para reflejar cambios)
         run: |
           npx cap sync android
