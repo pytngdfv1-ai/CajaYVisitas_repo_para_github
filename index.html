@@ -149,6 +149,11 @@
 
         <!-- Revision antes de cargar -->
         <div id="reviewPanel" class="hidden space-y-2 border-t border-brand-border pt-3">
+          <div class="bg-brand-bg border border-brand-accent/50 rounded-lg p-2">
+            <label class="text-[10px] uppercase font-mono text-brand-accent block mb-1">Se cargara en el dia</label>
+            <input type="date" id="reviewDateInput" onchange="document.getElementById('menuDateInput').value=this.value;onMenuDateChange()" class="w-full bg-brand-card border border-brand-border rounded px-3 py-2 text-base">
+            <p id="reviewDateSource" class="text-[10px] font-mono text-brand-textMuted mt-1"></p>
+          </div>
           <div class="flex items-center justify-between gap-2">
             <span class="text-[10px] uppercase font-mono text-brand-textMuted">Revisar filas</span>
             <span id="reviewBadge" class="text-[10px] font-mono px-2 py-0.5 rounded"></span>
@@ -157,7 +162,7 @@
           <div id="reviewRows" class="space-y-1 max-h-72 overflow-y-auto"></div>
           <button onclick="addReviewRow()" class="w-full bg-brand-bg border border-brand-border rounded-lg py-1.5 text-[10px] font-mono uppercase">+ Agregar fila</button>
           <div class="flex gap-2">
-            <button onclick="confirmarCarga()" class="flex-1 bg-brand-accent text-black rounded-lg py-2 text-xs font-bold uppercase">Confirmar y cargar</button>
+            <button id="confirmBtn" onclick="confirmarCarga()" class="flex-1 bg-brand-accent text-black rounded-lg py-2 text-xs font-bold uppercase">Confirmar y cargar</button>
             <button onclick="cancelarCarga()" class="flex-1 bg-brand-bg border border-brand-border rounded-lg py-2 text-xs font-mono uppercase">Cancelar</button>
           </div>
         </div>
@@ -3354,7 +3359,7 @@
       }
       rows.push({ client: nombre.toUpperCase(), amount: monto });
     });
-    if (total === null) total = null; // sin linea bajo ===== no se valida
+    if (total === null) total = totalLinea; // sin ===== (OCR): ultima linea sin nombre como total tentativo
     return { rows, total };
   }
 
@@ -3421,6 +3426,7 @@
   function onMenuDateChange() {
     const s = document.getElementById('menuDateSource');
     if (s) s.textContent = 'Fecha editada manualmente';
+    syncReviewDate();
     actualizarAvisoDia();
   }
 
@@ -3490,6 +3496,8 @@
     setMenuStatus(`${r.rows.length} filas detectadas. Revisa y confirma.`, false);
     document.getElementById('reviewPanel').classList.remove('hidden');
     renderReview();
+    syncReviewDate();
+    document.getElementById('reviewPanel').scrollIntoView({ block: 'start' });
   }
 
   function renderReview() {
@@ -3524,6 +3532,16 @@
       b.textContent = `Suma ${sum.toFixed(2)} != total ${reviewTotal.toFixed(2)} (dif ${(sum - reviewTotal).toFixed(2)})`;
       b.className = 'text-[10px] font-mono px-2 py-0.5 rounded bg-red-700 text-white';
     }
+  }
+  function syncReviewDate() {
+    const iso = document.getElementById('menuDateInput').value;
+    const ri = document.getElementById('reviewDateInput');
+    if (ri) ri.value = iso;
+    const rs = document.getElementById('reviewDateSource');
+    if (rs) rs.textContent = document.getElementById('menuDateSource').textContent;
+    const cb = document.getElementById('confirmBtn');
+    if (cb && iso) cb.textContent = 'Confirmar y cargar al ' + iso.split('-').reverse().join('/');
+    actualizarAvisoDia();
   }
   function actualizarAvisoDia() {
     const w = document.getElementById('reviewWarn');
