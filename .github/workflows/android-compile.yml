@@ -249,6 +249,11 @@ jobs:
 
           echo "✅ SaveFilePlugin.java creado con openFile"
           echo "✅ MainActivity.java creado (con SaveFilePlugin + puente AndroidApp)"
+      - name: Permisos de ubicacion en AndroidManifest
+        run: |
+          M=android/app/src/main/AndroidManifest.xml
+          grep -q ACCESS_FINE_LOCATION "$M" || sed -i 's#</manifest>#    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />\n    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />\n</manifest>#' "$M"
+          grep "LOCATION" "$M"
       - name: Usar clave de firma fija (permite actualizar la app sin desinstalar)
         run: |
           mkdir -p "$HOME/.android"

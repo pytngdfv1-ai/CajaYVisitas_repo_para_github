@@ -5,7 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
   <title>Prestige Ledger + Control de Visitas (Unificada)</title>
 
-  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/exifr@7.1.3/dist/full.umd.js"></script>
+<script src="https://cdn.tailwindcss.com"></script>
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
   <script src="https://unpkg.com/lucide@latest"></script>
   <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
@@ -119,35 +120,59 @@
           <i data-lucide="route" class="w-7 h-7 text-emerald-500"></i>
           <span class="text-xs font-semibold font-mono uppercase tracking-wide">Control de Visitas</span>
         </button>
+        <button onclick="showScreen('contactos')" class="col-span-2 bg-brand-card border border-brand-border hover:border-cyan-400 rounded-2xl p-4 flex flex-col items-center gap-2 transition-colors">
+          <i data-lucide="contact" class="w-7 h-7 text-cyan-400"></i>
+          <span class="text-xs font-semibold font-mono uppercase tracking-wide">Contactos</span>
+        </button>
       </div>
 
-      <!-- Zona de carga con selector de fecha -->
+      <!-- Zona de carga con deteccion de fecha -->
       <div class="bg-brand-card border border-brand-border rounded-2xl p-4 space-y-3">
         <h2 class="text-xs font-bold uppercase tracking-wide text-brand-textMuted flex items-center gap-2">
           <i data-lucide="upload" class="w-4 h-4"></i> Cargar hoja / captura
         </h2>
 
         <div>
-          <label class="text-[10px] uppercase font-mono text-brand-textMuted block mb-1">Fecha en la que se van a insertar los datos</label>
-          <input type="date" id="menuDateInput" class="w-full bg-brand-bg border border-brand-border rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-brand-accent">
+          <label class="text-[10px] uppercase font-mono text-brand-textMuted block mb-1">Fecha de carga (editable)</label>
+          <input type="date" id="menuDateInput" onchange="onMenuDateChange()" class="w-full bg-brand-bg border border-brand-border rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-brand-accent">
+          <p id="menuDateSource" class="text-[10px] font-mono text-brand-textMuted mt-1"></p>
         </div>
 
         <div id="menuDropzone" class="menu-dropzone rounded-xl p-6 text-center cursor-pointer" onclick="document.getElementById('menuFileInput').click()">
           <i data-lucide="image-plus" class="w-8 h-8 mx-auto text-brand-textMuted mb-2"></i>
-          <p class="text-xs text-brand-textMuted">Arrastra o toca para subir un PDF o una foto del recibo</p>
-          <p class="text-[10px] text-brand-textMuted mt-1">Se ignoran las lineas de "TOTAL"; solo se toman los renglones de cliente + importe</p>
+          <p class="text-xs text-brand-textMuted">Arrastra o toca para subir un PDF o foto del reporte</p>
+          <p class="text-[10px] text-brand-textMuted mt-1">Fecha: EXIF, luego nombre de archivo, luego fecha de modificacion. Se descartan lineas sin nombre y el total (bajo =====).</p>
         </div>
         <input type="file" id="menuFileInput" accept="application/pdf,image/*" class="hidden" onchange="handleMenuFile(this)">
 
         <div id="menuStatus" class="text-xs font-mono"></div>
+
+        <!-- Revision antes de cargar -->
+        <div id="reviewPanel" class="hidden space-y-2 border-t border-brand-border pt-3">
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-[10px] uppercase font-mono text-brand-textMuted">Revisar filas</span>
+            <span id="reviewBadge" class="text-[10px] font-mono px-2 py-0.5 rounded"></span>
+          </div>
+          <div id="reviewWarn" class="hidden text-[10px] font-mono text-yellow-400"></div>
+          <div id="reviewRows" class="space-y-1 max-h-72 overflow-y-auto"></div>
+          <button onclick="addReviewRow()" class="w-full bg-brand-bg border border-brand-border rounded-lg py-1.5 text-[10px] font-mono uppercase">+ Agregar fila</button>
+          <div class="flex gap-2">
+            <button onclick="confirmarCarga()" class="flex-1 bg-brand-accent text-black rounded-lg py-2 text-xs font-bold uppercase">Confirmar y cargar</button>
+            <button onclick="cancelarCarga()" class="flex-1 bg-brand-bg border border-brand-border rounded-lg py-2 text-xs font-mono uppercase">Cancelar</button>
+          </div>
+        </div>
+
+        <button id="undoBtn" onclick="deshacerUltimaCarga()" class="hidden w-full bg-brand-bg border border-yellow-500/50 text-yellow-400 rounded-lg py-2 text-[10px] font-mono uppercase">
+          <i class="fa-solid fa-rotate-left"></i> <span id="undoLabel">Deshacer ultima carga</span>
+        </button>
       </div>
 
       <!-- Backup unificado -->
       <div class="bg-brand-card border border-brand-border rounded-2xl p-4 space-y-2">
         <h2 class="text-xs font-bold uppercase tracking-wide text-brand-textMuted flex items-center gap-2">
-          <i data-lucide="database-backup" class="w-4 h-4"></i> Copia de seguridad completa
+          <i data-lucide="database-backup" class="w-4 h-4"></i> Copia de seguridad
         </h2>
-        <p class="text-[10px] text-brand-textMuted">Incluye el calendario de caja y los clientes/contactos de Visitas en un solo archivo .json</p>
+        <p class="text-[10px] text-brand-textMuted">Importa backups nuevos y viejos (Caja, Visitas o unificado).</p>
         <div class="flex gap-2">
           <button onclick="exportUnifiedBackup()" class="flex-1 bg-brand-bg border border-brand-border hover:border-brand-accent rounded-lg py-2 text-[10px] font-mono uppercase tracking-wide flex items-center justify-center gap-1">
             <i class="fa-solid fa-file-export"></i> Exportar todo
@@ -159,6 +184,24 @@
         </div>
       </div>
 
+    </main>
+  </div>
+
+  <!-- ============ PANTALLA: CONTACTOS ============ -->
+  <div id="screen-contactos" class="hidden-screen w-full">
+    <button onclick="volverAlMenu()" class="w-full bg-brand-accent text-black text-xs font-bold py-1.5">&larr; Volver al menu principal</button>
+    <main class="max-w-3xl mx-auto px-3 py-4 space-y-3">
+      <h1 class="text-base font-bold uppercase font-mono">Contactos</h1>
+      <div class="flex gap-2">
+        <input id="ctSearch" oninput="renderContactos()" placeholder="Buscar nombre, telefono o direccion" class="flex-1 bg-brand-card border border-brand-border rounded-lg px-3 py-2 text-sm">
+        <button onclick="exportarSoloContactos()" class="bg-brand-card border border-brand-border rounded-lg px-3 text-[10px] font-mono uppercase">Exportar contactos</button>
+      </div>
+      <div class="flex gap-2">
+        <input id="ctNewName" placeholder="Nuevo contacto" class="flex-1 bg-brand-card border border-brand-border rounded-lg px-3 py-2 text-sm">
+        <button onclick="agregarContacto()" class="bg-emerald-600 rounded-lg px-3 text-xs font-bold uppercase">Agregar</button>
+      </div>
+      <div id="ctInfo" class="text-[10px] font-mono text-brand-textMuted"></div>
+      <div id="ctList" class="space-y-2"></div>
     </main>
   </div>
 
@@ -3164,129 +3207,203 @@
 
 <script>
   /* =====================================================================
-     CONTROLADOR DEL MENU + PUENTE DE DATOS ENTRE CALENDARIO Y VISITAS
+     CONTROLADOR DEL MENU + PUENTE DE DATOS (memoria = fuente de verdad)
      ===================================================================== */
 
   const LOCAL_KEY_CALENDARIO = "finance_prestige_ledger_v3_pdf_dot00";
   const LOCAL_KEY_VISITAS = "visitas_app_clients_v4";
+  const UNDO_KEY = "undo_snapshot_v1";
 
-  let calendarioIniciado = false;
+  let calendarioIniciado = true; // window.onload del calendario ya carga los datos
   let visitasIniciado = false;
 
-  function showScreen(name) {
-    document.getElementById('screen-menu').classList.add('hidden-screen');
-    document.getElementById('screen-calendario').classList.add('hidden-screen');
-    document.getElementById('screen-visitas').classList.add('hidden-screen');
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  }
 
-    if (name === 'menu') {
-      document.getElementById('screen-menu').classList.remove('hidden-screen');
-    } else if (name === 'calendario') {
-      document.getElementById('screen-calendario').classList.remove('hidden-screen');
-      if (!calendarioIniciado) {
-        // primera vez: ya se inicializo en window.onload original de la app
-        calendarioIniciado = true;
-      } else if (typeof renderCalendar === 'function') {
-        loadLocalData();
-        renderCalendar();
-      }
+  function ensureVisitas() {
+    if (!visitasIniciado) { init(); visitasIniciado = true; }
+  }
+
+  function showScreen(name) {
+    ['menu', 'calendario', 'visitas', 'contactos'].forEach(n => {
+      document.getElementById('screen-' + n).classList.add('hidden-screen');
+    });
+    document.getElementById('screen-' + name).classList.remove('hidden-screen');
+    if (name === 'calendario') {
+      renderCalendar();
     } else if (name === 'visitas') {
-      document.getElementById('screen-visitas').classList.remove('hidden-screen');
-      if (!visitasIniciado) {
-        init(); // init() de la app de Visitas (definida en su script)
-        visitasIniciado = true;
-      } else if (typeof loadFromStorage === 'function') {
-        loadFromStorage();
-        renderClients();
-      }
+      ensureVisitas();
+      renderClients();
+    } else if (name === 'contactos') {
+      ensureVisitas();
+      renderContactos();
+    } else if (name === 'menu') {
+      refreshUndoBtn();
     }
     if (typeof lucide !== 'undefined') lucide.createIcons();
   }
 
-  function volverAlMenu() {
-    showScreen('menu');
-  }
+  function volverAlMenu() { showScreen('menu'); }
 
-  /* --------- conversion de fecha ISO (input date) -> formato de Visitas (DD-MM-YYYY) --------- */
-  function isoToVisitasDate(isoDateStr) {
-    const [y, m, d] = isoDateStr.split('-');
+  function isoToVisitasDate(iso) {
+    const [y, m, d] = iso.split('-');
     return `${d}-${m}-${y}`;
   }
 
-  /* --------- sincroniza un movimiento de Caja hacia Visitas (crea o actualiza cliente) --------- */
-  function syncClienteAVisitas(nombreCliente, fechaISO) {
-    const nombreLimpio = (nombreCliente || '').trim();
-    if (!nombreLimpio) return;
-    // "CLIENTE EVENTUAL" no es un contacto real: no se manda a Visitas (solo queda en Caja)
-    if (nombreLimpio.toUpperCase() === 'CLIENTE EVENTUAL') return;
+  function setMenuStatus(msg, isError) {
+    const el = document.getElementById('menuStatus');
+    if (!el) return;
+    el.textContent = msg;
+    el.className = 'text-xs font-mono ' + (isError ? 'text-brand-danger' : 'text-brand-accent');
+  }
 
-    let visitClients = [];
+  /* ---------------- persistencia (memoria -> localStorage) ---------------- */
+  function persistCaja() {
+    localStorage.setItem(LOCAL_KEY_CALENDARIO, JSON.stringify(financeDatabase));
+    if (typeof renderCalendar === 'function') renderCalendar();
+  }
+  function persistVisitas() {
+    saveToStorage();
+    renderClients();
+  }
+
+  /* ---------------- deshacer ---------------- */
+  function tomarSnapshot(label) {
+    ensureVisitas();
     try {
-      const raw = localStorage.getItem(LOCAL_KEY_VISITAS);
-      visitClients = raw ? JSON.parse(raw) : [];
-    } catch (e) { visitClients = []; }
+      localStorage.setItem(UNDO_KEY, JSON.stringify({
+        label, ts: Date.now(),
+        caja: JSON.stringify(financeDatabase),
+        visitas: JSON.stringify(clients)
+      }));
+    } catch (e) { console.error('snapshot', e); }
+    refreshUndoBtn();
+  }
+  function refreshUndoBtn() {
+    const btn = document.getElementById('undoBtn');
+    if (!btn) return;
+    let snap = null;
+    try { snap = JSON.parse(localStorage.getItem(UNDO_KEY) || 'null'); } catch (e) {}
+    if (snap) {
+      btn.classList.remove('hidden');
+      document.getElementById('undoLabel').textContent = 'Deshacer: ' + snap.label;
+    } else btn.classList.add('hidden');
+  }
+  function deshacerUltimaCarga() {
+    let snap = null;
+    try { snap = JSON.parse(localStorage.getItem(UNDO_KEY) || 'null'); } catch (e) {}
+    if (!snap) return;
+    ensureVisitas();
+    financeDatabase = JSON.parse(snap.caja);
+    clients = JSON.parse(snap.visitas);
+    persistCaja();
+    persistVisitas();
+    localStorage.removeItem(UNDO_KEY);
+    refreshUndoBtn();
+    setMenuStatus('Deshecho: ' + snap.label, false);
+  }
 
-    const fechaVisitas = isoToVisitasDate(fechaISO);
-    let existente = visitClients.find(c => (c.name || '').trim().toUpperCase() === nombreLimpio.toUpperCase());
-    if (!existente) {
-      existente = { id: '', name: nombreLimpio, phone: '', address: '', zone: '', lat: '', lng: '', visitDates: [] };
-      visitClients.push(existente);
+  /* ---------------- sync Caja -> Visitas (usa memoria) ---------------- */
+  function syncClienteAVisitas(nombre, fechaISO) {
+    const n = (nombre || '').trim();
+    if (!n || n.toUpperCase() === 'CLIENTE EVENTUAL') return;
+    ensureVisitas();
+    const fecha = isoToVisitasDate(fechaISO);
+    let c = clients.find(x => (x.name || '').trim().toUpperCase() === n.toUpperCase());
+    if (!c) {
+      c = { id: '', name: n, phone: '', address: '', zone: '', lat: '', lng: '', visitDates: [] };
+      clients.push(c);
     }
-    if (!existente.visitDates) existente.visitDates = [];
-    if (!existente.visitDates.includes(fechaVisitas)) {
-      existente.visitDates.push(fechaVisitas);
-      existente.visitDates.sort((a, b) => b.localeCompare(a));
-    }
-
-    localStorage.setItem(LOCAL_KEY_VISITAS, JSON.stringify(visitClients));
-
-    // si la app de Visitas ya esta cargada en memoria, refrescarla tambien en caliente
-    if (typeof clients !== 'undefined' && typeof renderClients === 'function' && visitasIniciado) {
-      clients = visitClients;
-      renderClients();
+    if (!c.visitDates) c.visitDates = [];
+    if (!c.visitDates.includes(fecha)) {
+      c.visitDates.push(fecha);
+      c.visitDates.sort((a, b) => b.localeCompare(a));
     }
   }
 
-  /* --------- filtra renglones tipo "TOTAL" / "SUBTOTAL" antes de parsear importes --------- */
-  function esLineaDeTotal(linea) {
-    return /\b(sub\s*total|gran\s*total|total\s*general|totales|\btotal\b|\bsaldo\b)\b/i.test(linea);
+  /* ---------------- parser de reporte ---------------- */
+  const AMT_RE = /[-\u2212\u2013\u2014]?\d+(?:[.,]\d{3})*\s?[.,]\s?\d{2}\b/;
+  function parseMonto(str) {
+    let s = str.replace(/\s+/g, '').replace(/[\u2212\u2013\u2014]/g, '-');
+    const neg = s.startsWith('-');
+    s = s.replace('-', '');
+    const i = Math.max(s.lastIndexOf('.'), s.lastIndexOf(','));
+    const ent = s.slice(0, i).replace(/[.,]/g, '');
+    const v = parseFloat(ent + '.' + s.slice(i + 1));
+    return neg ? -v : v;
   }
-
-  /* --------- parser generico de recibo: nombre + importe terminado en .00, ignorando TOTAL --------- */
-  function parseTicketLines(rawText) {
-    const lines = rawText.split('\n');
-    const detected = [];
-    const pattern = /-?\b\d+(?:[\.,]\d{3})*(?:\s*\.\s*00)\b/g;
-
-    lines.forEach(line => {
-      const cleanLine = line.trim();
-      if (!cleanLine) return;
-      if (esLineaDeTotal(cleanLine)) return; // <-- se ignoran los renglones de total
-
-      const matches = [...cleanLine.matchAll(pattern)];
-      if (matches.length === 0) return;
-
-      const numberStr = matches[matches.length - 1][0];
-      const sanitized = numberStr.replace(/\s+/g, '').replace(/,/g, '');
-      let parsedVal = parseFloat(sanitized) || 0;
-
-      const isNegative = /gasto|pago|ticket|compra|factura|iva|retencion|retención|debito|débito|-/gi.test(cleanLine);
-      if (isNegative && parsedVal > 0) parsedVal = -parsedVal;
-
-      let clientName = cleanLine.replace(numberStr, '').replace(/[$\-+#|:;()\[\]{}*_]/g, '').replace(/\s+/g, ' ').trim().toUpperCase();
-      if (clientName.length < 2 || /^\d+$/.test(clientName)) clientName = "CLIENTE EVENTUAL";
-
-      detected.push({ client: clientName, amount: parsedVal });
+  function parseReporte(text) {
+    const rows = [];
+    let total = null, totalLinea = null, debajo = false;
+    String(text).split(/\r?\n/).forEach(raw => {
+      const line = raw.trim();
+      if (!line) return;
+      if (/^[-=_\s]{3,}$/.test(line)) { if ((line.match(/=/g) || []).length >= 3) debajo = true; return; }
+      const m = line.match(AMT_RE);
+      if (!m) return;
+      const monto = parseMonto(m[0]);
+      let nombre = line.slice(0, m.index).replace(/[$\-+#|:;()\[\]{}*_=]/g, ' ').replace(/\s+/g, ' ').trim();
+      const tieneNombre = /[A-Za-z\u00C0-\u017F]{2,}/.test(nombre);
+      const esTotal = debajo || /^\s*(sub\s*)?total\b/i.test(line) || !tieneNombre;
+      if (esTotal) {
+        // se descarta; sirve solo para validar la suma
+        if (debajo || totalLinea === null || /total/i.test(line)) totalLinea = monto;
+        if (debajo) total = monto;
+        return;
+      }
+      rows.push({ client: nombre.toUpperCase(), amount: monto });
     });
-    return detected;
+    if (total === null) total = null; // sin linea bajo ===== no se valida
+    return { rows, total };
   }
 
-  /* --------- manejo de arrastrar/soltar y click en la zona del menu --------- */
+  /* ---------------- deteccion de fecha de la imagen ---------------- */
+  function pad2(n) { return String(n).padStart(2, '0'); }
+  function validIso(y, m, d) {
+    const dt = new Date(y, m - 1, d);
+    return dt.getFullYear() === y && dt.getMonth() === m - 1 && dt.getDate() === d && y >= 2000 && y <= 2100;
+  }
+  function fechaDeNombre(name) {
+    const re = /(20\d{2})[-_.]?(0[1-9]|1[0-2])[-_.]?(0[1-9]|[12]\d|3[01])/;
+    const m = String(name || '').match(re);
+    if (m && validIso(+m[1], +m[2], +m[3])) return `${m[1]}-${m[2]}-${m[3]}`;
+    return null;
+  }
+  async function detectarFechaImagen(file) {
+    // 1) EXIF
+    try {
+      if (file.type.startsWith('image/') && typeof exifr !== 'undefined') {
+        const ex = await exifr.parse(file, { tiff: true, exif: true, ifd0: true, reviveValues: false });
+        const cand = ex && (ex.DateTimeOriginal || ex.CreateDate || ex.DateTimeDigitized);
+        if (cand) {
+          const s = cand instanceof Date
+            ? `${cand.getFullYear()}:${pad2(cand.getMonth() + 1)}:${pad2(cand.getDate())}`
+            : String(cand);
+          const m = s.match(/(\d{4})[:\-\/](\d{2})[:\-\/](\d{2})/);
+          if (m && validIso(+m[1], +m[2], +m[3])) return { iso: `${m[1]}-${m[2]}-${m[3]}`, source: 'EXIF (fecha de captura)' };
+        }
+      }
+    } catch (e) { console.warn('exif', e); }
+    // 2) nombre de archivo
+    const fn = fechaDeNombre(file.name);
+    if (fn) return { iso: fn, source: 'nombre del archivo' };
+    // 3) ultima modificacion
+    if (file.lastModified) {
+      const d = new Date(file.lastModified);
+      return { iso: `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`, source: 'fecha de modificacion (aprox.)' };
+    }
+    const t = new Date();
+    return { iso: `${t.getFullYear()}-${pad2(t.getMonth() + 1)}-${pad2(t.getDate())}`, source: 'hoy (no se detecto)' };
+  }
+
+  /* ---------------- dropzone / archivo ---------------- */
   (function initMenuDropzone() {
     const dz = document.getElementById('menuDropzone');
-    const dateInput = document.getElementById('menuDateInput');
-    if (dateInput) {
-      const today = new Date();
-      dateInput.value = `${today.getFullYear()}-${String(today.getMonth()+1).padStart(2,'0')}-${String(today.getDate()).padStart(2,'0')}`;
+    const di = document.getElementById('menuDateInput');
+    if (di) {
+      const t = new Date();
+      di.value = `${t.getFullYear()}-${pad2(t.getMonth() + 1)}-${pad2(t.getDate())}`;
     }
     if (!dz) return;
     ['dragenter', 'dragover'].forEach(ev => dz.addEventListener(ev, e => { e.preventDefault(); dz.classList.add('drag-active'); }));
@@ -3298,165 +3415,195 @@
         handleMenuFile(document.getElementById('menuFileInput'));
       }
     });
+    refreshUndoBtn();
   })();
 
-  function setMenuStatus(msg, isError) {
-    const el = document.getElementById('menuStatus');
-    if (!el) return;
-    el.textContent = msg;
-    el.className = 'text-xs font-mono ' + (isError ? 'text-brand-danger' : 'text-brand-accent');
+  function onMenuDateChange() {
+    const s = document.getElementById('menuDateSource');
+    if (s) s.textContent = 'Fecha editada manualmente';
+    actualizarAvisoDia();
   }
 
-  function handleMenuFile(inputEl) {
+  async function handleMenuFile(inputEl) {
     const file = inputEl.files[0];
     if (!file) return;
-    const fechaISO = document.getElementById('menuDateInput').value;
-    if (!fechaISO) { setMenuStatus('Elegi primero una fecha.', true); return; }
-
+    setMenuStatus('Detectando fecha...', false);
+    const det = await detectarFechaImagen(file);
+    document.getElementById('menuDateInput').value = det.iso;
+    document.getElementById('menuDateSource').textContent = 'Fecha detectada por: ' + det.source + ' (revisala)';
     setMenuStatus('Procesando...', false);
 
     if (file.type === 'application/pdf') {
       const reader = new FileReader();
       reader.onload = async function () {
-        const typedarray = new Uint8Array(this.result);
         try {
-          const pdf = await pdfjsLib.getDocument(typedarray).promise;
-          let text = "";
+          const pdf = await pdfjsLib.getDocument(new Uint8Array(this.result)).promise;
+          let text = '';
           for (let p = 1; p <= pdf.numPages; p++) {
             const page = await pdf.getPage(p);
             const content = await page.getTextContent();
-            text += content.items.map(it => it.str).join(" ") + "\n";
+            // reconstruye lineas por posicion vertical
+            const byY = {};
+            content.items.forEach(it => { const y = Math.round(it.transform[5]); (byY[y] = byY[y] || []).push(it); });
+            Object.keys(byY).map(Number).sort((a, b) => b - a).forEach(y => {
+              text += byY[y].sort((a, b) => a.transform[4] - b.transform[4]).map(i => i.str).join(' ') + '\n';
+            });
           }
-          if (text.trim().length > 20) {
-            aplicarExtraccionAlMenu(text, fechaISO);
-          } else {
+          if (text.trim().length > 20) { mostrarRevision(text); }
+          else {
             const page = await pdf.getPage(1);
-            const viewport = page.getViewport({ scale: 2.0 });
+            const vp = page.getViewport({ scale: 2.0 });
             const canvas = document.createElement('canvas');
-            canvas.width = viewport.width; canvas.height = viewport.height;
-            await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
-            runMenuOCR(canvas.toDataURL('image/png'), fechaISO);
+            canvas.width = vp.width; canvas.height = vp.height;
+            await page.render({ canvasContext: canvas.getContext('2d'), viewport: vp }).promise;
+            runMenuOCR(canvas.toDataURL('image/png'));
           }
-        } catch (err) {
-          console.error(err);
-          setMenuStatus('Error al leer el PDF.', true);
-        }
+        } catch (err) { console.error(err); setMenuStatus('Error al leer el PDF.', true); }
       };
       reader.readAsArrayBuffer(file);
     } else if (file.type.startsWith('image/')) {
       const reader = new FileReader();
-      reader.onload = e => runMenuOCR(e.target.result, fechaISO);
+      reader.onload = e => runMenuOCR(e.target.result);
       reader.readAsDataURL(file);
     } else {
       setMenuStatus('Formato no soportado.', true);
     }
   }
 
-  function runMenuOCR(dataUrl, fechaISO) {
+  function runMenuOCR(dataUrl) {
     setMenuStatus('Leyendo con OCR... 0%', false);
     Tesseract.recognize(dataUrl, 'spa+eng', {
-      logger: m => {
-        if (m.status === 'recognizing text') {
-          setMenuStatus(`Leyendo con OCR... ${Math.round(m.progress * 100)}%`, false);
-        }
-      }
-    }).then(({ data: { text } }) => aplicarExtraccionAlMenu(text, fechaISO))
+      logger: m => { if (m.status === 'recognizing text') setMenuStatus(`Leyendo con OCR... ${Math.round(m.progress * 100)}%`, false); }
+    }).then(({ data: { text } }) => mostrarRevision(text))
       .catch(err => { console.error(err); setMenuStatus('Error al ejecutar OCR.', true); });
   }
 
-  function aplicarExtraccionAlMenu(rawText, fechaISO) {
-    const items = parseTicketLines(rawText);
-    if (items.length === 0) {
-      setMenuStatus('No se encontraron renglones con importes .00 (fuera de los totales).', true);
-      document.getElementById('menuFileInput').value = '';
-      return;
-    }
+  /* ---------------- revision y confirmacion ---------------- */
+  let reviewRows = [];
+  let reviewTotal = null;
 
-    // 1) Insertar en Caja / Calendario (financeDatabase + localStorage)
-    let db = {};
-    try {
-      const raw = localStorage.getItem(LOCAL_KEY_CALENDARIO);
-      db = raw ? JSON.parse(raw) : {};
-    } catch (e) { db = {}; }
-    if (!db[fechaISO]) db[fechaISO] = [];
-    items.forEach(it => db[fechaISO].push(it));
-    localStorage.setItem(LOCAL_KEY_CALENDARIO, JSON.stringify(db));
-
-    // si el calendario ya esta cargado en memoria, refrescarlo tambien
-    if (typeof financeDatabase !== 'undefined' && calendarioIniciado) {
-      financeDatabase = db;
-      if (typeof renderCalendar === 'function') renderCalendar();
-    }
-
-    // 2) Sincronizar cada nombre + fecha hacia Visitas
-    items.forEach(it => syncClienteAVisitas(it.client, fechaISO));
-
-    setMenuStatus(`Listo: se agregaron ${items.length} renglones al ${fechaISO}.`, false);
+  function mostrarRevision(text) {
+    const r = parseReporte(text);
     document.getElementById('menuFileInput').value = '';
+    if (r.rows.length === 0) { setMenuStatus('No se encontraron filas con nombre e importe.', true); return; }
+    reviewRows = r.rows; reviewTotal = r.total;
+    setMenuStatus(`${r.rows.length} filas detectadas. Revisa y confirma.`, false);
+    document.getElementById('reviewPanel').classList.remove('hidden');
+    renderReview();
   }
 
-  /* --------- backup unificado --------- */
-  function exportUnifiedBackup() {
-    const financeRaw = localStorage.getItem(LOCAL_KEY_CALENDARIO);
-    const clientsRaw = localStorage.getItem(LOCAL_KEY_VISITAS);
-    const finance = financeRaw ? JSON.parse(financeRaw) : {};
-    const clientsData = clientsRaw ? JSON.parse(clientsRaw) : [];
+  function renderReview() {
+    const box = document.getElementById('reviewRows');
+    box.innerHTML = reviewRows.map((r, i) => `
+      <div class="flex gap-1">
+        <input value="${esc(r.client)}" onchange="editReview(${i},'client',this.value)" class="flex-1 min-w-0 bg-brand-bg border border-brand-border rounded px-2 py-1 text-xs uppercase">
+        <input value="${esc(r.amount)}" inputmode="decimal" onchange="editReview(${i},'amount',this.value)" class="w-24 bg-brand-bg border border-brand-border rounded px-2 py-1 text-xs text-right">
+        <button onclick="delReview(${i})" class="px-2 text-brand-danger">&times;</button>
+      </div>`).join('');
+    actualizarBadge();
+    actualizarAvisoDia();
+  }
+  function editReview(i, k, v) {
+    if (k === 'amount') { const n = parseFloat(String(v).replace(',', '.')); reviewRows[i].amount = isNaN(n) ? 0 : n; }
+    else reviewRows[i].client = v.trim().toUpperCase();
+    actualizarBadge();
+  }
+  function delReview(i) { reviewRows.splice(i, 1); renderReview(); }
+  function addReviewRow() { reviewRows.push({ client: '', amount: 0 }); renderReview(); }
 
-    const backupData = { rows_por_dia: {}, clientes_visitas: clientsData };
-    Object.keys(finance).forEach(dateKey => {
-      backupData.rows_por_dia[`daily-data-${dateKey}`] = { rows: finance[dateKey] };
-    });
+  function actualizarBadge() {
+    const sum = Math.round(reviewRows.reduce((a, r) => a + (+r.amount || 0), 0) * 100) / 100;
+    const b = document.getElementById('reviewBadge');
+    if (reviewTotal === null) {
+      b.textContent = `Suma ${sum.toFixed(2)} (sin total para validar)`;
+      b.className = 'text-[10px] font-mono px-2 py-0.5 rounded bg-slate-700 text-white';
+    } else if (Math.abs(sum - reviewTotal) < 0.005) {
+      b.textContent = `Suma ${sum.toFixed(2)} = total ${reviewTotal.toFixed(2)} OK`;
+      b.className = 'text-[10px] font-mono px-2 py-0.5 rounded bg-emerald-700 text-white';
+    } else {
+      b.textContent = `Suma ${sum.toFixed(2)} != total ${reviewTotal.toFixed(2)} (dif ${(sum - reviewTotal).toFixed(2)})`;
+      b.className = 'text-[10px] font-mono px-2 py-0.5 rounded bg-red-700 text-white';
+    }
+  }
+  function actualizarAvisoDia() {
+    const w = document.getElementById('reviewWarn');
+    const iso = document.getElementById('menuDateInput').value;
+    const ex = (typeof financeDatabase !== 'undefined' && financeDatabase[iso]) || [];
+    if (ex.length && !document.getElementById('reviewPanel').classList.contains('hidden')) {
+      w.textContent = `Atencion: el ${iso} ya tiene ${ex.length} filas. Se AGREGARAN (puede duplicar).`;
+      w.classList.remove('hidden');
+    } else w.classList.add('hidden');
+  }
 
-    const jsonString = JSON.stringify(backupData, null, 2);
-    const fileName = `Backup_Unificado_${new Date().toISOString().slice(0,10)}.json`;
+  function cancelarCarga() {
+    reviewRows = []; reviewTotal = null;
+    document.getElementById('reviewPanel').classList.add('hidden');
+    setMenuStatus('Carga cancelada.', false);
+  }
 
-    // --- Android empaquetado (Capacitor): usar el plugin nativo, igual que en Calendario ---
+  function confirmarCarga() {
+    const iso = document.getElementById('menuDateInput').value;
+    if (!iso) { setMenuStatus('Falta la fecha.', true); return; }
+    const items = reviewRows
+      .map(r => ({ client: (r.client || '').trim().toUpperCase() || 'CLIENTE EVENTUAL', amount: +r.amount || 0 }));
+    if (!items.length) { setMenuStatus('No hay filas.', true); return; }
+    ensureVisitas();
+    tomarSnapshot(`carga ${iso} (${items.length} filas)`);
+    if (!financeDatabase[iso]) financeDatabase[iso] = [];
+    items.forEach(it => financeDatabase[iso].push(it));
+    persistCaja();
+    items.forEach(it => syncClienteAVisitas(it.client, iso));
+    persistVisitas();
+    document.getElementById('reviewPanel').classList.add('hidden');
+    reviewRows = []; reviewTotal = null;
+    setMenuStatus(`Listo: ${items.length} filas cargadas al ${iso}.`, false);
+  }
+
+  /* ---------------- guardar / abrir archivos ---------------- */
+  async function guardarArchivoJSON(jsonString, fileName, okMsg) {
     if (window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform()) {
-      exportUnifiedBackupCapacitor(jsonString, fileName);
+      try {
+        const { Filesystem, SaveFilePlugin } = Capacitor.Plugins;
+        if (!Filesystem || !SaveFilePlugin) throw new Error('Plugins nativos no disponibles.');
+        const w = await Filesystem.writeFile({ path: `tmp_${Date.now()}.json`, data: jsonString, directory: 'CACHE', encoding: 'utf8' });
+        let p = w.uri; if (p.startsWith('file://')) p = p.substring(7);
+        const r = await SaveFilePlugin.saveFile({ fileName, tempFilePath: p, mimeType: 'application/json' });
+        setMenuStatus(r && r.saved ? okMsg : 'Operacion cancelada.', !(r && r.saved));
+      } catch (err) { console.error(err); setMenuStatus('Error al guardar: ' + err.message, true); }
       return;
     }
-
-    // --- Navegador web ---
-    const blob = new Blob([jsonString], { type: "application/json" });
+    const blob = new Blob([jsonString], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url; a.download = fileName;
     document.body.appendChild(a); a.click(); document.body.removeChild(a);
     URL.revokeObjectURL(url);
-    setMenuStatus('Backup unificado exportado.', false);
+    setMenuStatus(okMsg, false);
   }
 
-  async function exportUnifiedBackupCapacitor(jsonString, fileName) {
-    try {
-      const { Filesystem, SaveFilePlugin } = Capacitor.Plugins;
-      if (!Filesystem || !SaveFilePlugin) throw new Error('Plugins nativos no disponibles.');
+  function exportUnifiedBackup() {
+    ensureVisitas();
+    const backup = { rows_por_dia: {}, clientes_visitas: clients };
+    Object.keys(financeDatabase).forEach(k => { backup.rows_por_dia[`daily-data-${k}`] = { rows: financeDatabase[k] }; });
+    guardarArchivoJSON(JSON.stringify(backup, null, 2), `Backup_Unificado_${new Date().toISOString().slice(0, 10)}.json`, 'Backup unificado guardado.');
+  }
 
-      const tempFileName = `backup_unificado_${Date.now()}.json`;
-      const writeResult = await Filesystem.writeFile({
-        path: tempFileName, data: jsonString, directory: 'CACHE', encoding: 'utf8'
-      });
-      let filePath = writeResult.uri;
-      if (filePath.startsWith('file://')) filePath = filePath.substring(7);
-
-      const saveResult = await SaveFilePlugin.saveFile({ fileName, tempFilePath: filePath, mimeType: 'application/json' });
-      setMenuStatus(saveResult && saveResult.saved ? 'Backup unificado guardado correctamente.' : 'Operacion cancelada.', !(saveResult && saveResult.saved));
-    } catch (err) {
-      console.error(err);
-      setMenuStatus('Error al guardar el backup: ' + err.message, true);
-    }
+  function exportarSoloContactos() {
+    ensureVisitas();
+    // formato identico al backup de la version anterior de Visitas (array de clientes)
+    guardarArchivoJSON(JSON.stringify(clients, null, 2), `visitas_contactos_${new Date().toISOString().slice(0, 10)}.json`, 'Contactos exportados.');
+    const i = document.getElementById('ctInfo'); if (i) i.textContent = 'Contactos exportados.';
   }
 
   function importUnifiedBackup(inputEl) {
-    // --- Android empaquetado (Capacitor): abrir selector nativo de archivos ---
     if (window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform()) {
       importUnifiedBackupCapacitor();
       return;
     }
-
     const file = inputEl.files[0];
     if (!file) return;
     const reader = new FileReader();
-    reader.onload = function (e) { procesarBackupUnificado(e.target.result); };
+    reader.onload = e => procesarBackupUnificado(e.target.result);
     reader.readAsText(file);
     inputEl.value = '';
   }
@@ -3466,67 +3613,114 @@
       const { SaveFilePlugin } = Capacitor.Plugins;
       if (!SaveFilePlugin) throw new Error('Plugin SaveFilePlugin no disponible.');
       const result = await SaveFilePlugin.openFile({ mimeType: 'application/json' });
-      if (result && result.content) {
-        procesarBackupUnificado(result.content);
-      } else {
-        setMenuStatus('No se selecciono ningun archivo.', true);
-      }
-    } catch (err) {
-      console.error(err);
-      setMenuStatus('Error al importar: ' + err.message, true);
-    }
+      if (result && result.content) procesarBackupUnificado(result.content);
+      else setMenuStatus('No se selecciono ningun archivo.', true);
+    } catch (err) { console.error(err); setMenuStatus('Error al importar: ' + err.message, true); }
   }
 
   function procesarBackupUnificado(rawContent) {
-      try {
-        const data = JSON.parse(rawContent);
-
-        // --- Caso 1: backup UNIFICADO (rows_por_dia + clientes_visitas) ---
-        if (data && !Array.isArray(data) && (data.rows_por_dia || data.clientes_visitas)) {
-          const finance = {};
-          Object.keys(data.rows_por_dia || {}).forEach(key => {
-            if (key.startsWith('daily-data-')) {
-              finance[key.replace('daily-data-', '')] = data.rows_por_dia[key].rows || [];
-            }
-          });
-          localStorage.setItem(LOCAL_KEY_CALENDARIO, JSON.stringify(finance));
-          localStorage.setItem(LOCAL_KEY_VISITAS, JSON.stringify(data.clientes_visitas || []));
-          if (typeof financeDatabase !== 'undefined') financeDatabase = finance;
-          if (typeof clients !== 'undefined') clients = data.clientes_visitas || [];
-          calendarioIniciado = false; visitasIniciado = false;
-          setMenuStatus('Backup unificado importado correctamente.', false);
-          return;
-        }
-
-        // --- Caso 2: backup VIEJO de Prestige Ledger (objeto con claves "daily-data-...") ---
-        if (data && !Array.isArray(data) && Object.keys(data).some(k => k.startsWith('daily-data-'))) {
-          const finance = {};
-          Object.keys(data).forEach(key => {
-            if (key.startsWith('daily-data-')) {
-              finance[key.replace('daily-data-', '')] = (data[key] && data[key].rows) || [];
-            }
-          });
-          localStorage.setItem(LOCAL_KEY_CALENDARIO, JSON.stringify(finance));
-          if (typeof financeDatabase !== 'undefined') financeDatabase = finance;
-          calendarioIniciado = false;
-          setMenuStatus(`Backup de Caja/Calendario importado (${Object.keys(finance).length} dias). Visitas no se modifico.`, false);
-          return;
-        }
-
-        // --- Caso 3: backup VIEJO de Visitas (array de clientes) ---
-        if (Array.isArray(data)) {
-          localStorage.setItem(LOCAL_KEY_VISITAS, JSON.stringify(data));
-          if (typeof clients !== 'undefined') clients = data;
-          visitasIniciado = false;
-          setMenuStatus(`Backup de Visitas importado (${data.length} clientes). Caja no se modifico.`, false);
-          return;
-        }
-
+    try {
+      const data = JSON.parse(rawContent);
+      const aCaja = o => {
+        const f = {};
+        Object.keys(o).forEach(k => { if (k.startsWith('daily-data-')) f[k.replace('daily-data-', '')] = (o[k] && o[k].rows) || []; });
+        return f;
+      };
+      ensureVisitas();
+      if (data && !Array.isArray(data) && (data.rows_por_dia || data.clientes_visitas)) {
+        tomarSnapshot('importar backup unificado');
+        financeDatabase = aCaja(data.rows_por_dia || {});
+        clients = data.clientes_visitas || [];
+        persistCaja(); persistVisitas();
+        setMenuStatus(`Backup unificado importado (${Object.keys(financeDatabase).length} dias, ${clients.length} clientes).`, false);
+      } else if (data && !Array.isArray(data) && Object.keys(data).some(k => k.startsWith('daily-data-'))) {
+        tomarSnapshot('importar backup de Caja');
+        financeDatabase = aCaja(data);
+        persistCaja();
+        setMenuStatus(`Backup de Caja importado (${Object.keys(financeDatabase).length} dias). Visitas no se modifico.`, false);
+      } else if (Array.isArray(data)) {
+        tomarSnapshot('importar contactos/Visitas');
+        clients = data;
+        persistVisitas();
+        setMenuStatus(`Backup de Visitas importado (${data.length} clientes). Caja no se modifico.`, false);
+      } else {
         setMenuStatus('El archivo no coincide con ningun formato de backup conocido.', true);
-      } catch (err) {
-        console.error(err);
-        setMenuStatus('Error al leer el archivo de backup.', true);
       }
+    } catch (err) { console.error(err); setMenuStatus('Error al leer el archivo de backup.', true); }
+  }
+
+  /* ---------------- pantalla de contactos ---------------- */
+  const CT_MAX = 100;
+  function renderContactos() {
+    ensureVisitas();
+    const q = (document.getElementById('ctSearch').value || '').trim().toLowerCase();
+    const list = [];
+    clients.forEach((c, i) => {
+      if (!q || [c.name, c.phone, c.address].some(v => String(v || '').toLowerCase().includes(q))) list.push(i);
+    });
+    const shown = list.slice(0, CT_MAX);
+    document.getElementById('ctInfo').textContent = `${clients.length} contactos` + (list.length > CT_MAX ? ` - mostrando ${CT_MAX} de ${list.length}, afina la busqueda` : '');
+    document.getElementById('ctList').innerHTML = shown.map(i => {
+      const c = clients[i];
+      const hasGeo = c.lat && c.lng;
+      const maps = hasGeo ? `https://www.google.com/maps?q=${encodeURIComponent(c.lat + ',' + c.lng)}`
+        : (c.address ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(c.address)}` : '');
+      const inp = 'w-full bg-brand-bg border border-brand-border rounded px-2 py-1 text-xs';
+      return `<div class="bg-brand-card border border-brand-border rounded-xl p-2 space-y-1">
+        <input class="${inp} font-bold" value="${esc(c.name)}" placeholder="Nombre" onchange="editContacto(${i},'name',this.value)">
+        <div class="grid grid-cols-2 gap-1">
+          <input class="${inp}" type="tel" value="${esc(c.phone)}" placeholder="Telefono" onchange="editContacto(${i},'phone',this.value)">
+          <input class="${inp}" value="${esc(c.address)}" placeholder="Direccion" onchange="editContacto(${i},'address',this.value)">
+          <input class="${inp}" value="${esc(c.lat)}" placeholder="Latitud" inputmode="decimal" onchange="editContacto(${i},'lat',this.value)">
+          <input class="${inp}" value="${esc(c.lng)}" placeholder="Longitud" inputmode="decimal" onchange="editContacto(${i},'lng',this.value)">
+        </div>
+        <div class="flex gap-2 text-[10px] font-mono uppercase">
+          <button onclick="usarMiUbicacion(${i})" class="flex-1 bg-brand-bg border border-brand-border rounded py-1">Usar mi ubicacion</button>
+          ${maps ? `<a href="${maps}" target="_blank" class="flex-1 text-center bg-brand-bg border border-brand-border rounded py-1 text-cyan-400">Mapa</a>` : ''}
+          <button onclick="borrarContacto(${i}, this)" class="px-3 bg-brand-bg border border-brand-border rounded py-1 text-brand-danger">Borrar</button>
+        </div>
+      </div>`;
+    }).join('');
+  }
+
+  function editContacto(i, k, v) {
+    clients[i][k] = String(v).trim();
+    persistVisitas();
+  }
+  function agregarContacto() {
+    const el = document.getElementById('ctNewName');
+    const n = el.value.trim();
+    if (!n) return;
+    ensureVisitas();
+    clients.push({ id: '', name: n, phone: '', address: '', zone: '', lat: '', lng: '', visitDates: [] });
+    persistVisitas();
+    el.value = '';
+    document.getElementById('ctSearch').value = n;
+    renderContactos();
+  }
+  function borrarContacto(i, btn) {
+    if (btn.dataset.sure !== '1') {
+      btn.dataset.sure = '1'; btn.textContent = 'Seguro?';
+      setTimeout(() => { btn.dataset.sure = ''; btn.textContent = 'Borrar'; }, 3000);
+      return;
+    }
+    tomarSnapshot('borrar contacto ' + (clients[i].name || ''));
+    clients.splice(i, 1);
+    persistVisitas();
+    renderContactos();
+  }
+  function usarMiUbicacion(i) {
+    if (!navigator.geolocation) { document.getElementById('ctInfo').textContent = 'Geolocalizacion no disponible.'; return; }
+    document.getElementById('ctInfo').textContent = 'Obteniendo ubicacion...';
+    navigator.geolocation.getCurrentPosition(pos => {
+      clients[i].lat = pos.coords.latitude.toFixed(6);
+      clients[i].lng = pos.coords.longitude.toFixed(6);
+      persistVisitas();
+      renderContactos();
+      document.getElementById('ctInfo').textContent = 'Ubicacion guardada.';
+    }, err => {
+      document.getElementById('ctInfo').textContent = 'No se pudo obtener ubicacion: ' + err.message;
+    }, { enableHighAccuracy: true, timeout: 15000 });
   }
 </script>
 
