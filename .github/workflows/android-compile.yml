@@ -3,6 +3,9 @@ on:
   workflow_dispatch:
 permissions:
   contents: write
+env:
+  # >>> SUBIR ESTE NUMERO EN CADA VERSION NUEVA <<<
+  APP_VERSION: "1.1.0"
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -55,6 +58,11 @@ jobs:
           rm -f android/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml
           rm -f android/app/src/main/res/mipmap-anydpi-v26/ic_launcher_round.xml
           echo "✅ Icono copiado en todas las densidades (y desactivado el icono adaptativo por defecto)"
+      - name: Aplicar numero de version
+        run: |
+          sed -i "s/__APP_VERSION__/${APP_VERSION}/g" www/index.html
+          sed -i "s/versionCode 1/versionCode ${GITHUB_RUN_NUMBER}/; s/versionName \"1.0\"/versionName \"${APP_VERSION}\"/" android/app/build.gradle
+          grep -n "versionCode\|versionName" android/app/build.gradle
       - name: Sincronizar Capacitor (para reflejar cambios)
         run: |
           npx cap sync android
@@ -269,13 +277,14 @@ jobs:
       - name: Subir APK como Artefacto Descargable
         uses: actions/upload-artifact@v4
         with:
-          name: CajaYVisitas-APK-Listo
+          name: CajaYVisitas-v${{ env.APP_VERSION }}-APK
           path: android/app/build/outputs/apk/debug/app-debug.apk
-      - name: Publicar APK con link fijo de descarga
+      - name: Publicar APK con version en el nombre
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cp android/app/build/outputs/apk/debug/app-debug.apk CajaYVisitas.apk
+          APK="CajaYVisitas-v${APP_VERSION}.apk"
+          cp android/app/build/outputs/apk/debug/app-debug.apk "$APK"
           gh release delete apk-latest --yes --cleanup-tag --repo "$GITHUB_REPOSITORY" || true
-          gh release create apk-latest CajaYVisitas.apk --repo "$GITHUB_REPOSITORY" --title "Ultima version" --notes "APK compilado el $(date -u +%Y-%m-%d) (commit ${GITHUB_SHA::7})" --latest
-          echo "LINK DE DESCARGA: https://github.com/${GITHUB_REPOSITORY}/releases/download/apk-latest/CajaYVisitas.apk"
+          gh release create apk-latest "$APK" --repo "$GITHUB_REPOSITORY" --title "Version ${APP_VERSION}" --notes "Version ${APP_VERSION} - compilado $(date -u +%Y-%m-%d) (commit ${GITHUB_SHA::7})" --latest
+          echo "LINK DE DESCARGA: https://github.com/${GITHUB_REPOSITORY}/releases/download/apk-latest/${APK}"
