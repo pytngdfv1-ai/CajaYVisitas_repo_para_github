@@ -1,6 +1,8 @@
 name: Compilar APK en la Nube
 on:
   workflow_dispatch:
+permissions:
+  contents: write
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -247,6 +249,12 @@ jobs:
 
           echo "✅ SaveFilePlugin.java creado con openFile"
           echo "✅ MainActivity.java creado (con SaveFilePlugin + puente AndroidApp)"
+      - name: Usar clave de firma fija (permite actualizar la app sin desinstalar)
+        run: |
+          mkdir -p "$HOME/.android"
+          cp "${GITHUB_WORKSPACE}/.signing/debug.keystore" "$HOME/.android/debug.keystore"
+          echo "Huella de la clave (debe ser igual en todas las compilaciones):"
+          keytool -list -v -keystore "$HOME/.android/debug.keystore" -storepass android | grep "SHA256"
       - name: Compilar APK Final (Gradle)
         run: |
           cd android
@@ -258,3 +266,11 @@ jobs:
         with:
           name: CajaYVisitas-APK-Listo
           path: android/app/build/outputs/apk/debug/app-debug.apk
+      - name: Publicar APK con link fijo de descarga
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp android/app/build/outputs/apk/debug/app-debug.apk CajaYVisitas.apk
+          gh release delete apk-latest --yes --cleanup-tag --repo "$GITHUB_REPOSITORY" || true
+          gh release create apk-latest CajaYVisitas.apk --repo "$GITHUB_REPOSITORY" --title "Ultima version" --notes "APK compilado el $(date -u +%Y-%m-%d) (commit ${GITHUB_SHA::7})" --latest
+          echo "LINK DE DESCARGA: https://github.com/${GITHUB_REPOSITORY}/releases/download/apk-latest/CajaYVisitas.apk"
