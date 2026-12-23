@@ -205,6 +205,19 @@
         <input id="ctNewName" placeholder="Nuevo contacto" class="flex-1 bg-brand-card border border-brand-border rounded-lg px-3 py-2 text-sm">
         <button onclick="agregarContacto()" class="bg-emerald-600 rounded-lg px-3 text-xs font-bold uppercase">Agregar</button>
       </div>
+      <div class="flex gap-2">
+        <button onclick="importarUbicaciones()" class="flex-1 bg-brand-card border border-cyan-500/50 text-cyan-300 rounded-lg py-2 text-[10px] font-mono uppercase">Importar ubicaciones (.json)</button>
+        <input type="file" id="ubiFile" accept=".json,.geojson" class="hidden" onchange="leerArchivoUbicaciones(this)">
+      </div>
+      <datalist id="ctNames"></datalist>
+      <div id="ubiPanel" class="hidden bg-brand-card border border-cyan-500/50 rounded-xl p-2 space-y-2">
+        <div class="text-[10px] font-mono uppercase text-cyan-300">Cruces de ubicaciones (solo completa lat/lng vacios)</div>
+        <div id="ubiRows" class="space-y-1 max-h-96 overflow-y-auto"></div>
+        <div class="flex gap-2">
+          <button onclick="aplicarUbicaciones()" class="flex-1 bg-brand-accent text-black rounded-lg py-2 text-xs font-bold uppercase">Aplicar seleccionadas</button>
+          <button onclick="cerrarUbicaciones()" class="flex-1 bg-brand-bg border border-brand-border rounded-lg py-2 text-xs font-mono uppercase">Cancelar</button>
+        </div>
+      </div>
       <div id="ctInfo" class="text-[10px] font-mono text-brand-textMuted"></div>
       <div id="ctList" class="space-y-2"></div>
     </main>
@@ -1489,6 +1502,12 @@
                 </button>
             </section>
 
+            <section class="flex gap-2 text-[11px] font-semibold">
+                <button id="btnViewAz" onclick="setViewMode('az')" class="flex-1 rounded-xl py-2 border bg-emerald-600 border-emerald-500 text-white">A-Z</button>
+                <button id="btnViewDia" onclick="setViewMode('dia')" class="flex-1 rounded-xl py-2 border bg-slate-800 border-slate-700 text-slate-300">Visitados el dia</button>
+                <button id="btnViewAgrupado" onclick="setViewMode('agrupado')" class="flex-1 rounded-xl py-2 border bg-slate-800 border-slate-700 text-slate-300">Por fecha</button>
+            </section>
+
             <!-- SECCIÓN 2: MÓDULO OCR -->
             <section class="bg-slate-850 border border-slate-800 rounded-2xl p-4 shadow-lg">
                 <div class="flex justify-between items-center mb-3">
@@ -2038,6 +2057,24 @@
 
         let clients = [];
         let searchQuery = '';
+        let viewMode = 'az';
+        function setViewMode(m) {
+            viewMode = m;
+            const on = 'flex-1 rounded-xl py-2 border bg-emerald-600 border-emerald-500 text-white';
+            const off = 'flex-1 rounded-xl py-2 border bg-slate-800 border-slate-700 text-slate-300';
+            document.getElementById('btnViewAz').className = m === 'az' ? on : off;
+            document.getElementById('btnViewDia').className = m === 'dia' ? on : off;
+            document.getElementById('btnViewAgrupado').className = m === 'agrupado' ? on : off;
+            renderClients();
+        }
+        function normFechaVisita(s) { // -> ISO para ordenar; acepta DD-MM-YYYY y YYYY-MM-DD
+            const m = String(s || '').match(/^(\d{2})-(\d{2})-(\d{4})$/);
+            return m ? `${m[3]}-${m[2]}-${m[1]}` : String(s || '');
+        }
+        function fechaVisitaDDMMYYYY(s) {
+            const m = String(s || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+            return m ? `${m[3]}-${m[2]}-${m[1]}` : String(s || '');
+        }
         let pendingOcrSessionResults = []; 
         let pendingBackupData = []; 
         
@@ -2326,12 +2363,31 @@
                 const matchAddress = c.address && c.address.toLowerCase().includes(searchQuery);
                 
                 let matchDate = c.visitDates && c.visitDates.some(dateStr => dateStr.includes(searchQuery));
+                const matchAlias = Array.isArray(c.aliases) && c.aliases.some(a => String(a).toLowerCase().includes(searchQuery));
 
-                return matchId || matchName || matchPhone || matchZone || matchAddress || matchDate;
+                return matchId || matchName || matchPhone || matchZone || matchAddress || matchDate || matchAlias;
             });
 
             const visitedTotal = clients.filter(c => c.visitDates && c.visitDates.includes(currentDate)).length;
             visitedCountEl.textContent = visitedTotal;
+
+            const btnDia = document.getElementById('btnViewDia');
+            if (btnDia) btnDia.textContent = 'Visitados el ' + currentDate.slice(0, 5);
+            if (viewMode === 'dia') {
+                filtered = filtered.filter(c => c.visitDates && c.visitDates.includes(currentDate));
+            } else if (viewMode === 'agrupado') {
+                const groups = {};
+                filtered.forEach(c => (c.visitDates || []).forEach(d => {
+                    const k = fechaVisitaDDMMYYYY(d);
+                    (groups[k] = groups[k] || []).push(c);
+                }));
+                const dates = Object.keys(groups).sort((a, b) => normFechaVisita(b).localeCompare(normFechaVisita(a))).slice(0, 30);
+                filtered = [];
+                dates.forEach(d => {
+                    filtered.push({ __hdr: d, n: groups[d].length });
+                    groups[d].sort((a, b) => (a.name || '').localeCompare(b.name || '')).forEach(c => filtered.push(c));
+                });
+            }
 
             if (filtered.length === 0) {
                 emptyState.classList.remove('hidden');
@@ -2341,6 +2397,13 @@
             }
 
             filtered.forEach((client) => {
+                if (client.__hdr) {
+                    const h = document.createElement('div');
+                    h.className = 'text-xs font-bold text-emerald-400 font-mono uppercase pt-2';
+                    h.textContent = `Visitados el ${client.__hdr} (${client.n})`;
+                    grid.appendChild(h);
+                    return;
+                }
                 const originalIndex = clients.findIndex(c => c === client);
                 const isVisitedToday = client.visitDates && client.visitDates.includes(currentDate);
 
@@ -2385,6 +2448,7 @@
                                     ${isVisitedToday ? '<span class="text-[10px] text-emerald-400 font-medium">¡Visitado hoy!</span>' : ''}
                                 </div>
                                 <h3 class="text-sm font-semibold text-white truncate">${escapeHTML(client.name)}</h3>
+                                ${Array.isArray(client.aliases) && client.aliases.length ? `<p class="text-[11px] text-cyan-300 truncate"><i class="fa-solid fa-store text-[9px] mr-1"></i>${escapeHTML(client.aliases.join(' · '))}</p>` : ''}
                             </div>
                         </div>
                         <div class="flex items-center gap-1 flex-shrink-0">
@@ -3315,7 +3379,9 @@
     if (!n || n.toUpperCase() === 'CLIENTE EVENTUAL') return;
     ensureVisitas();
     const fecha = isoToVisitasDate(fechaISO);
-    let c = clients.find(x => (x.name || '').trim().toUpperCase() === n.toUpperCase());
+    const N = n.toUpperCase();
+    let c = clients.find(x => (x.name || '').trim().toUpperCase() === N)
+      || clients.find(x => Array.isArray(x.aliases) && x.aliases.some(a => String(a).trim().toUpperCase() === N));
     if (!c) {
       c = { id: '', name: n, phone: '', address: '', zone: '', lat: '', lng: '', visitDates: [] };
       clients.push(c);
@@ -3674,7 +3740,7 @@
     const q = (document.getElementById('ctSearch').value || '').trim().toLowerCase();
     const list = [];
     clients.forEach((c, i) => {
-      if (!q || [c.name, c.phone, c.address].some(v => String(v || '').toLowerCase().includes(q))) list.push(i);
+      if (!q || [c.name, c.phone, c.address, (c.aliases || []).join(' ')].some(v => String(v || '').toLowerCase().includes(q))) list.push(i);
     });
     const shown = list.slice(0, CT_MAX);
     document.getElementById('ctInfo').textContent = `${clients.length} contactos` + (list.length > CT_MAX ? ` - mostrando ${CT_MAX} de ${list.length}, afina la busqueda` : '');
@@ -3686,6 +3752,7 @@
       const inp = 'w-full bg-brand-bg border border-brand-border rounded px-2 py-1 text-xs';
       return `<div class="bg-brand-card border border-brand-border rounded-xl p-2 space-y-1">
         <input class="${inp} font-bold" value="${esc(c.name)}" placeholder="Nombre" onchange="editContacto(${i},'name',this.value)">
+        <input class="${inp} text-cyan-300" value="${esc((c.aliases || []).join('; '))}" placeholder="Local / nombre en el mapa (separar con ;)" onchange="editAliases(${i},this.value)">
         <div class="grid grid-cols-2 gap-1">
           <input class="${inp}" type="tel" value="${esc(c.phone)}" placeholder="Telefono" onchange="editContacto(${i},'phone',this.value)">
           <input class="${inp}" value="${esc(c.address)}" placeholder="Direccion" onchange="editContacto(${i},'address',this.value)">
@@ -3703,6 +3770,11 @@
 
   function editContacto(i, k, v) {
     clients[i][k] = String(v).trim();
+    persistVisitas();
+  }
+  function editAliases(i, v) {
+    const a = String(v).split(';').map(s => s.trim()).filter(Boolean);
+    if (a.length) clients[i].aliases = a; else delete clients[i].aliases;
     persistVisitas();
   }
   function agregarContacto() {
@@ -3739,6 +3811,112 @@
     }, err => {
       document.getElementById('ctInfo').textContent = 'No se pudo obtener ubicacion: ' + err.message;
     }, { enableHighAccuracy: true, timeout: 15000 });
+  }
+  /* ---------------- importar ubicaciones ---------------- */
+  function normTxt(s) {
+    return String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim();
+  }
+  function nombresDe(c) { return [c.name].concat(Array.isArray(c.aliases) ? c.aliases : []).map(normTxt).filter(Boolean); }
+  function mejorCliente(nombre) {
+    const n = normTxt(nombre); if (!n) return -1;
+    let ex = clients.findIndex(c => nombresDe(c).includes(n));
+    if (ex >= 0) return ex;
+    const tk = new Set(n.split(' ').filter(w => w.length > 2));
+    let best = -1, bs = 0;
+    clients.forEach((c, i) => nombresDe(c).forEach(m => {
+      if (m.length > 3 && (m.includes(n) || n.includes(m))) { if (0.9 > bs) { bs = 0.9; best = i; } return; }
+      const t2 = new Set(m.split(' ').filter(w => w.length > 2));
+      if (!tk.size || !t2.size) return;
+      let inter = 0; tk.forEach(w => { if (t2.has(w)) inter++; });
+      const sc = inter / (tk.size + t2.size - inter);
+      if (sc > bs) { bs = sc; best = i; }
+    }));
+    return bs >= 0.5 ? best : -1;
+  }
+  function extraerUbicaciones(data) {
+    const out = [];
+    if (Array.isArray(data)) {
+      data.forEach(o => {
+        const lat = parseFloat(o.lat), lng = parseFloat(o.lng);
+        if (o.nombre && isFinite(lat) && isFinite(lng)) out.push({ nombre: String(o.nombre), direccion: o.direccion || '', lat, lng, exacta: /exact/i.test(o.precision || '') });
+      });
+    } else if (data && Array.isArray(data.features)) { // GeoJSON (Takeout: Lugares guardados)
+      data.features.forEach(f => {
+        const pr = f.properties || {}, loc = pr.Location || pr.location || {};
+        const co = f.geometry && f.geometry.coordinates;
+        const nombre = pr.Title || pr.title || pr.name || pr.Name || loc['Business Name'];
+        if (nombre && Array.isArray(co) && (co[0] || co[1])) out.push({ nombre: String(nombre), direccion: loc.Address || loc.address || '', lat: +co[1], lng: +co[0], exacta: true });
+      });
+    }
+    return out;
+  }
+  let ubiItems = [];
+  function importarUbicaciones() {
+    if (window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform()) {
+      const { SaveFilePlugin } = Capacitor.Plugins;
+      SaveFilePlugin.openFile({ mimeType: 'application/json' }).then(r => {
+        if (r && r.content) procesarUbicaciones(r.content);
+      }).catch(e => { document.getElementById('ctInfo').textContent = 'Error: ' + e.message; });
+    } else document.getElementById('ubiFile').click();
+  }
+  function leerArchivoUbicaciones(inp) {
+    const f = inp.files[0]; if (!f) return;
+    const r = new FileReader(); r.onload = e => procesarUbicaciones(e.target.result); r.readAsText(f); inp.value = '';
+  }
+  function procesarUbicaciones(txt) {
+    let data;
+    try { data = JSON.parse(txt); } catch (e) { document.getElementById('ctInfo').textContent = 'Archivo JSON invalido.'; return; }
+    ubiItems = extraerUbicaciones(data);
+    if (!ubiItems.length) { document.getElementById('ctInfo').textContent = 'No se encontraron lugares (nombre, lat, lng).'; return; }
+    ensureVisitas();
+    document.getElementById('ctNames').innerHTML = clients.map(c => `<option value="${esc(c.name)}">`).join('');
+    ubiItems.forEach(u => { u.ci = mejorCliente(u.nombre); u.sel = u.exacta && u.ci >= 0; u.txt = u.ci >= 0 ? clients[u.ci].name : ''; });
+    renderUbicaciones();
+    document.getElementById('ubiPanel').classList.remove('hidden');
+  }
+  function resolverCliente(txt) {
+    const n = normTxt(txt); if (!n) return -1;
+    return clients.findIndex(c => normTxt(c.name) === n);
+  }
+  function estadoUbi(u) {
+    if (!u.txt.trim()) return 'sin cliente (se omite)';
+    const i = resolverCliente(u.txt);
+    if (i < 0) return 'NUEVO contacto';
+    const c = clients[i];
+    return c.lat && c.lng ? 'ya tiene ubicacion (se omite)' : 'completa ubicacion';
+  }
+  function renderUbicaciones() {
+    document.getElementById('ubiRows').innerHTML = ubiItems.map((u, k) => `
+      <div class="bg-brand-bg border border-brand-border rounded p-1.5 text-[11px] space-y-1">
+        <label class="flex items-center gap-2"><input type="checkbox" ${u.sel ? 'checked' : ''} onchange="ubiItems[${k}].sel=this.checked">
+          <b class="truncate">${esc(u.nombre)}</b> <span class="${u.exacta ? 'text-emerald-400' : 'text-yellow-400'}">${u.exacta ? 'Exacta' : 'Aprox.'}</span></label>
+        <input list="ctNames" value="${esc(u.txt)}" placeholder="Cliente (elegi o escribi uno nuevo)" onchange="ubiItems[${k}].txt=this.value;document.getElementById('ubiSt${k}').textContent=estadoUbi(ubiItems[${k}])" class="w-full bg-brand-card border border-brand-border rounded px-2 py-1 text-xs">
+        <div class="text-[10px] font-mono text-brand-textMuted">${u.lat}, ${u.lng} &rarr; <span id="ubiSt${k}">${estadoUbi(u)}</span></div>
+      </div>`).join('');
+  }
+  function cerrarUbicaciones() { document.getElementById('ubiPanel').classList.add('hidden'); ubiItems = []; }
+  function aplicarUbicaciones() {
+    const sel = ubiItems.filter(u => u.sel && u.txt.trim());
+    if (!sel.length) { document.getElementById('ctInfo').textContent = 'Nada seleccionado.'; return; }
+    tomarSnapshot(`importar ubicaciones (${sel.length})`);
+    let comp = 0, nuevos = 0, omit = 0;
+    sel.forEach(u => {
+      let i = resolverCliente(u.txt);
+      if (i < 0) {
+        clients.push({ id: '', name: u.txt.trim(), phone: '', address: '', zone: '', lat: '', lng: '', visitDates: [] });
+        i = clients.length - 1; nuevos++;
+      }
+      const c = clients[i];
+      if (!(c.lat && c.lng)) { c.lat = String(u.lat); c.lng = String(u.lng); comp++; } else omit++;
+      if (!c.address && u.direccion) c.address = u.direccion;
+      const nu = normTxt(u.nombre);
+      if (nu && !nombresDe(c).includes(nu)) { c.aliases = (c.aliases || []).concat(u.nombre.trim()); }
+    });
+    persistVisitas();
+    cerrarUbicaciones();
+    renderContactos();
+    document.getElementById('ctInfo').textContent = `Ubicaciones: ${comp} completadas, ${nuevos} contactos nuevos, ${omit} omitidas (ya tenian).`;
+    refreshUndoBtn();
   }
 </script>
 
