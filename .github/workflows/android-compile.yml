@@ -5,7 +5,7 @@ permissions:
   contents: write
 env:
   # >>> SUBIR ESTE NUMERO EN CADA VERSION NUEVA <<<
-  APP_VERSION: "1.1.2"
+  APP_VERSION: "1.1.3"
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -268,12 +268,23 @@ jobs:
           cp "${GITHUB_WORKSPACE}/.signing/debug.keystore" "$HOME/.android/debug.keystore"
           echo "Huella de la clave (debe ser igual en todas las compilaciones):"
           keytool -list -v -keystore "$HOME/.android/debug.keystore" -storepass android | grep "SHA256"
+          # Forzar la firma de Gradle con la clave fija (no depender de ~/.android)
+          cp "${GITHUB_WORKSPACE}/.signing/debug.keystore" android/fixed.keystore
+          sed -i '0,/^android {/s//android {\n    signingConfigs {\n        debug {\n            storeFile file("${rootDir}\/fixed.keystore")\n            storePassword "android"\n            keyAlias "androiddebugkey"\n            keyPassword "android"\n        }\n    }/' android/app/build.gradle
+          sed -n '/^android {/,/^    defaultConfig/p' android/app/build.gradle
       - name: Compilar APK Final (Gradle)
         run: |
           cd android
           chmod +x gradlew
           ./gradlew clean
           ./gradlew assembleDebug --no-daemon --refresh-dependencies
+      - name: Verificar que el APK esta firmado con la clave fija
+        run: |
+          EXPECTED="7D:3F:96:FC:AE:30:DB:E1:C4:9D:31:41:F8:05:DB:F0:D9:FD:66:4B:B7:44:9E:3B:24:75:BD:12:51:19:98:F7"
+          GOT=$(keytool -printcert -jarfile android/app/build/outputs/apk/debug/app-debug.apk | grep "SHA256:" | head -1 | sed 's/.*SHA256: //')
+          echo "Esperada: $EXPECTED"
+          echo "Obtenida: $GOT"
+          [ "$GOT" = "$EXPECTED" ] || { echo "ERROR: el APK NO esta firmado con la clave fija"; exit 1; }
       - name: Subir APK como Artefacto Descargable
         uses: actions/upload-artifact@v4
         with:
