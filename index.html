@@ -3838,7 +3838,7 @@
     if (Array.isArray(data)) {
       data.forEach(o => {
         const lat = parseFloat(o.lat), lng = parseFloat(o.lng);
-        if (o.nombre && isFinite(lat) && isFinite(lng)) out.push({ nombre: String(o.nombre), direccion: o.direccion || '', lat, lng, exacta: /exact/i.test(o.precision || '') });
+        if (o.nombre && isFinite(lat) && isFinite(lng)) out.push({ nombre: String(o.nombre), direccion: o.direccion || '', lat, lng, exacta: /exact/i.test(o.precision || ''), cliente: String(o.cliente || o.alias || '').trim() });
       });
     } else if (data && Array.isArray(data.features)) { // GeoJSON (Takeout: Lugares guardados)
       data.features.forEach(f => {
@@ -3870,7 +3870,13 @@
     if (!ubiItems.length) { document.getElementById('ctInfo').textContent = 'No se encontraron lugares (nombre, lat, lng).'; return; }
     ensureVisitas();
     document.getElementById('ctNames').innerHTML = clients.map(c => `<option value="${esc(c.name)}">`).join('');
-    ubiItems.forEach(u => { u.ci = mejorCliente(u.nombre); u.sel = u.exacta && u.ci >= 0; u.txt = u.ci >= 0 ? clients[u.ci].name : ''; });
+    ubiItems.forEach(u => {
+      // si el archivo trae "cliente" (nombre de la persona), tiene prioridad para emparejar
+      u.ci = u.cliente ? mejorCliente(u.cliente) : -1;
+      if (u.ci < 0) u.ci = mejorCliente(u.nombre);
+      u.sel = u.exacta && u.ci >= 0;
+      u.txt = u.ci >= 0 ? clients[u.ci].name : (u.cliente || '');
+    });
     renderUbicaciones();
     document.getElementById('ubiPanel').classList.remove('hidden');
   }
