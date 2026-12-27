@@ -1308,6 +1308,7 @@
           if (isNegative && parsedVal > 0) parsedVal = -parsedVal;
 
           let clientName = cleanLine.replace(numberStr, '').replace(/[$\-+#|:|;()\[\]{}*_]/g, '').replace(/\s+/g, ' ').trim().toUpperCase();
+          clientName = limpiarNombre(clientName);
           if (clientName.length < 2 || /^\d+$/.test(clientName)) clientName = "CLIENTE EVENTUAL";
 
           detectedItems.push({ client: clientName, amount: parsedVal });
@@ -2275,6 +2276,7 @@
         }
 
         function loadFromStorage() {
+            setTimeout(() => { if (limpiarContactos()) { saveToStorage(); renderClients(); } }, 0);
             const saved = localStorage.getItem('visitas_app_clients_v4');
             if (saved) {
                 try {
@@ -2287,7 +2289,42 @@
             }
         }
 
+        /* ---------------- nombres sin importes ---------------- */
+        function limpiarNombre(n) {
+            const original = String(n || '');
+            const sinImporte = original.replace(/[-\u2212\u2013\u2014]?\$?\s*\b\d+(?:[.,]\d{3})*\s?[.,]\s?\d{2}\b\.?/g, ' ');
+            if (sinImporte === original) return original;
+            return sinImporte.replace(/\$/g, ' ').replace(/\s+/g, ' ').replace(/^[\s\-:|.,]+|[\s\-:|.,]+$/g, '');
+        }
+        // Quita importes de los nombres y une los contactos que quedan repetidos
+        function limpiarContactos() {
+            const clave = c => limpiarNombre(c.name).trim().toUpperCase();
+            const sucios = clients.filter(c => limpiarNombre(c.name) !== String(c.name || ''));
+            if (!sucios.length) return false;
+            const porNombre = new Map();
+            clients.forEach(c => { if (!sucios.includes(c)) porNombre.set(clave(c), c); });
+            const quitar = new Set();
+            sucios.forEach(c => {
+                const k = clave(c);
+                const igual = porNombre.get(k);
+                if (!/[A-Za-z\u00C0-\u017F]/.test(k)) {
+                    if (!c.phone && !c.address && !c.lat) quitar.add(c);
+                } else if (igual) {
+                    ['id', 'phone', 'address', 'zone', 'lat', 'lng'].forEach(f => { if (!igual[f] && c[f]) igual[f] = c[f]; });
+                    igual.visitDates = [...new Set([...(igual.visitDates || []), ...(c.visitDates || [])])];
+                    if (c.aliases) igual.aliases = [...new Set([...(igual.aliases || []), ...c.aliases])];
+                    quitar.add(c);
+                } else {
+                    c.name = limpiarNombre(c.name);
+                    porNombre.set(k, c);
+                }
+            });
+            clients = clients.filter(c => !quitar.has(c));
+            return true;
+        }
+
         function saveToStorage() {
+            limpiarContactos();
             localStorage.setItem('visitas_app_clients_v4', JSON.stringify(clients));
         }
 
@@ -3423,7 +3460,7 @@
         if (debajo) total = monto;
         return;
       }
-      rows.push({ client: nombre.toUpperCase(), amount: monto });
+      rows.push({ client: limpiarNombre(nombre).toUpperCase(), amount: monto });
     });
     if (total === null) total = totalLinea; // sin ===== (OCR): ultima linea sin nombre como total tentativo
     return { rows, total };
@@ -3629,7 +3666,7 @@
     const iso = document.getElementById('menuDateInput').value;
     if (!iso) { setMenuStatus('Falta la fecha.', true); return; }
     const items = reviewRows
-      .map(r => ({ client: (r.client || '').trim().toUpperCase() || 'CLIENTE EVENTUAL', amount: +r.amount || 0 }));
+      .map(r => ({ client: limpiarNombre(r.client).trim().toUpperCase() || 'CLIENTE EVENTUAL', amount: +r.amount || 0 }));
     if (!items.length) { setMenuStatus('No hay filas.', true); return; }
     ensureVisitas();
     tomarSnapshot(`carga ${iso} (${items.length} filas)`);
@@ -3771,6 +3808,7 @@
   function editContacto(i, k, v) {
     clients[i][k] = String(v).trim();
     persistVisitas();
+    if (k === 'name') renderContactos();
   }
   function editAliases(i, v) {
     const a = String(v).split(';').map(s => s.trim()).filter(Boolean);
