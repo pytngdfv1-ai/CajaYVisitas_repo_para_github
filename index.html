@@ -212,6 +212,20 @@
         <button onclick="importarUbicaciones()" class="flex-1 bg-brand-card border border-cyan-500/50 text-cyan-300 rounded-lg py-2 text-[10px] font-mono uppercase">Importar ubicaciones (.json)</button>
         <input type="file" id="ubiFile" accept=".json,.geojson" class="hidden" onchange="leerArchivoUbicaciones(this)">
       </div>
+      <details class="bg-brand-card border border-brand-border rounded-xl">
+        <summary class="px-3 py-2 text-[10px] font-mono uppercase text-brand-textMuted cursor-pointer">Herramientas de contactos</summary>
+        <div class="p-2 grid grid-cols-1 gap-1 text-xs">
+          <button onclick="openDeviceContactsModal()" class="text-left bg-brand-bg border border-brand-border rounded px-3 py-2 text-emerald-400">Sincronizar contactos del dispositivo</button>
+          <button onclick="openManualMergeModal()" class="text-left bg-brand-bg border border-brand-border rounded px-3 py-2 text-cyan-400">Combinar cliente (manual)</button>
+          <button onclick="openSimilarityMergeModal()" class="text-left bg-brand-bg border border-brand-border rounded px-3 py-2 text-amber-400">Fusionar clientes similares (repetidos)</button>
+          <button onclick="openDeleteContactsModal()" class="text-left bg-brand-bg border border-brand-border rounded px-3 py-2 text-red-400">Borrar contactos seleccionados</button>
+          <button onclick="document.getElementById('backupInput').click()" class="text-left bg-brand-bg border border-brand-border rounded px-3 py-2 text-purple-400">Importar backup JSON (Visitas)</button>
+          <button onclick="exportBackup()" class="text-left bg-brand-bg border border-brand-border rounded px-3 py-2 text-purple-400">Exportar backup JSON (Visitas)</button>
+          <button onclick="exportClientsTxt()" class="text-left bg-brand-bg border border-brand-border rounded px-3 py-2 text-emerald-400">Exportar lista completa (TXT)</button>
+          <button onclick="openModal('importModal')" class="text-left bg-brand-bg border border-brand-border rounded px-3 py-2 text-slate-300">Importar datos / contactos (TXT)</button>
+        </div>
+      </details>
+      <div id="ctSelBar" class="hidden bg-brand-card border border-amber-500/60 rounded-xl p-2 space-y-2"></div>
       <datalist id="ctNames"></datalist>
       <div id="ubiPanel" class="hidden bg-brand-card border border-cyan-500/50 rounded-xl p-2 space-y-2">
         <div class="text-[10px] font-mono uppercase text-cyan-300">Cruces de ubicaciones (solo completa lat/lng vacios)</div>
@@ -3017,6 +3031,7 @@
             if (!targetClient.lng && sourceClient.lng) targetClient.lng = sourceClient.lng;
             if (!targetClient.id && sourceClient.id) targetClient.id = sourceClient.id;
 
+            fusionarAliases(targetClient, sourceClient);
             clients.splice(srcIdx, 1);
 
             saveToStorage();
@@ -3135,6 +3150,7 @@
             if (!clientA.lat && clientB.lat) clientA.lat = clientB.lat;
             if (!clientA.lng && clientB.lng) clientA.lng = clientB.lng;
 
+            fusionarAliases(clientA, clientB);
             clients.splice(idxB, 1);
 
             saveToStorage();
@@ -3791,6 +3807,7 @@
         : (c.address ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(c.address)}` : '');
       const inp = 'w-full bg-brand-bg border border-brand-border rounded px-2 py-1 text-xs';
       return `<div class="bg-brand-card border border-brand-border rounded-xl p-2 space-y-1">
+        <label class="flex items-center gap-2 text-[10px] font-mono uppercase text-brand-textMuted"><input type="checkbox" ${selCt.has(c) ? 'checked' : ''} onchange="toggleSelCt(${i}, this.checked)"> Seleccionar para fusionar &middot; ${(c.visitDates || []).length} visitas</label>
         <input class="${inp} font-bold" value="${esc(c.name)}" placeholder="Nombre" onchange="editContacto(${i},'name',this.value)">
         <input class="${inp} text-cyan-300" value="${esc((c.aliases || []).join('; '))}" placeholder="Local / nombre en el mapa (separar con ;)" onchange="editAliases(${i},this.value)">
         <div class="grid grid-cols-2 gap-1">
@@ -3964,6 +3981,100 @@
     renderContactos();
     document.getElementById('ctInfo').textContent = `Ubicaciones: ${comp} completadas, ${nuevos} contactos nuevos, ${omit} omitidas (ya tenian).`;
     refreshUndoBtn();
+  }
+
+  /* ---------------- fusion de contactos y herramientas en Contactos ---------------- */
+  // Los modales de herramientas estaban dentro de la pantalla Visitas (oculta); se sacan al body para usarlos desde cualquier pantalla
+  ['deleteContactsModal', 'clientModal', 'importModal', 'deviceContactsModal', 'historyModal', 'similarityMergeModal', 'manualMergeModal', 'ocrReviewModal']
+    .forEach(id => { const el = document.getElementById(id); if (el && el.parentElement !== document.body) document.body.appendChild(el); });
+
+  // refrescar Contactos cuando las herramientas de Visitas cambian la lista
+  (function () {
+    const orig = renderClients;
+    renderClients = function () {
+      const r = orig.apply(this, arguments);
+      const sc = document.getElementById('screen-contactos');
+      if (visitasIniciado && sc && !sc.classList.contains('hidden-screen')) { updateSelBar(); renderContactos(); }
+      return r;
+    };
+  })();
+
+  // deshacer automatico para las herramientas existentes (solo si cambian datos)
+  function envolverConDeshacer(nombre, label) {
+    const f = window[nombre];
+    if (typeof f !== 'function') return;
+    window[nombre] = function () {
+      ensureVisitas();
+      const antesCaja = JSON.stringify(financeDatabase), antesVis = JSON.stringify(clients);
+      const check = () => {
+        if (JSON.stringify(clients) !== antesVis) {
+          try { localStorage.setItem(UNDO_KEY, JSON.stringify({ label, ts: Date.now(), caja: antesCaja, visitas: antesVis })); } catch (e) {}
+          refreshUndoBtn();
+        }
+      };
+      const res = f.apply(this, arguments);
+      if (res && typeof res.then === 'function') res.then(check, check); else check();
+      return res;
+    };
+  }
+  [['executeManualMerge', 'combinar clientes'], ['mergeSimilarPair', 'fusionar similares'],
+   ['confirmDeleteSelectedContacts', 'borrar contactos'], ['processImport', 'importar contactos TXT'],
+   ['confirmAndApplyBackup', 'importar backup de Visitas'], ['requestNativeContactsPicker', 'sincronizar contactos del dispositivo']]
+    .forEach(([n, l]) => envolverConDeshacer(n, l));
+
+  function fusionarAliases(target, source) {
+    const set = new Set(nombresDe(target));
+    const nuevos = [];
+    [source.name].concat(Array.isArray(source.aliases) ? source.aliases : []).forEach(a => {
+      const s = String(a || '').trim(), n = normTxt(s);
+      if (s && n && !set.has(n)) { set.add(n); nuevos.push(s); }
+    });
+    if (nuevos.length) target.aliases = (Array.isArray(target.aliases) ? target.aliases : []).concat(nuevos);
+  }
+  function fusionarEn(t, s) {
+    const fechas = new Set((t.visitDates || []).concat(s.visitDates || []));
+    t.visitDates = Array.from(fechas).sort((a, b) => normFechaVisita(b).localeCompare(normFechaVisita(a)));
+    ['id', 'phone', 'address', 'zone', 'lat', 'lng'].forEach(f => { if (!t[f] && s[f]) t[f] = s[f]; });
+    fusionarAliases(t, s);
+  }
+
+  const selCt = new Set();
+  function toggleSelCt(i, on) {
+    const c = clients[i];
+    if (on) selCt.add(c); else selCt.delete(c);
+    updateSelBar();
+  }
+  function updateSelBar() {
+    const bar = document.getElementById('ctSelBar');
+    if (!bar) return;
+    const arr = Array.from(selCt).filter(c => clients.includes(c));
+    selCt.clear(); arr.forEach(c => selCt.add(c));
+    if (arr.length < 2) { bar.classList.add('hidden'); bar.innerHTML = ''; return; }
+    bar.classList.remove('hidden');
+    const prev = document.getElementById('ctPrincipal') ? document.getElementById('ctPrincipal').value : '0';
+    bar.innerHTML = `<div class="text-[10px] font-mono uppercase text-amber-300">${arr.length} seleccionados: elegi cual queda como principal</div>
+      <select id="ctPrincipal" class="w-full bg-brand-bg border border-brand-border rounded px-2 py-1 text-xs">
+        ${arr.map((c, k) => `<option value="${k}" ${String(k) === prev ? 'selected' : ''}>${esc(c.name)} (${(c.visitDates || []).length} visitas)</option>`).join('')}
+      </select>
+      <div class="flex gap-2">
+        <button onclick="fusionarSeleccion()" class="flex-1 bg-amber-600 text-white rounded py-2 text-xs font-bold uppercase">Fusionar</button>
+        <button onclick="selCt.clear();updateSelBar();renderContactos()" class="flex-1 bg-brand-bg border border-brand-border rounded py-2 text-xs font-mono uppercase">Limpiar</button>
+      </div>`;
+  }
+  function fusionarSeleccion() {
+    const arr = Array.from(selCt).filter(c => clients.includes(c));
+    if (arr.length < 2) return;
+    const principal = arr[+document.getElementById('ctPrincipal').value] || arr[0];
+    const otros = arr.filter(c => c !== principal);
+    if (!confirm(`Fusionar ${otros.map(o => '"' + o.name + '"').join(', ')} dentro de "${principal.name}"?\n\nSe suman las fechas de visita y los nombres quedan como alias.`)) return;
+    tomarSnapshot(`fusionar ${arr.length} contactos en ${principal.name}`);
+    otros.forEach(o => fusionarEn(principal, o));
+    clients = clients.filter(c => !otros.includes(c));
+    selCt.clear();
+    persistVisitas();
+    updateSelBar();
+    renderContactos();
+    document.getElementById('ctInfo').textContent = `Fusionados ${otros.length} en "${principal.name}". Podes deshacer desde el menu principal.`;
   }
 </script>
 
