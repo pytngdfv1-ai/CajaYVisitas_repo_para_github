@@ -295,6 +295,8 @@
       <div id="mapaInfo" class="text-[11px] font-mono text-brand-textMuted"></div>
       <div id="mapaCanvas" style="height:60vh;min-height:320px" class="rounded-xl border border-brand-border"></div>
       <div id="mapaLeyenda" class="flex flex-wrap gap-2 text-[11px]"></div>
+      <label class="flex items-center gap-2 text-[11px] font-mono uppercase"><input type="checkbox" id="mapaOcultarInact" onchange="renderMapa()"> Ocultar zonas inactivas</label>
+      <details class="bg-brand-card border border-brand-border rounded-xl p-2"><summary class="text-xs font-bold uppercase font-mono cursor-pointer">Colores y zonas inactivas</summary><div id="mapaZonasPanel" class="mt-1"></div></details>
     </main>
   </div>
 
@@ -1606,6 +1608,7 @@
                 <button id="btnViewDia" onclick="setViewMode('dia')" class="flex-1 rounded-xl py-2 border bg-slate-800 border-slate-700 text-slate-300">Visitados el dia</button>
                 <button id="btnViewAgrupado" onclick="setViewMode('agrupado')" class="flex-1 rounded-xl py-2 border bg-slate-800 border-slate-700 text-slate-300">Por fecha</button>
             </section>
+            <button onclick="abrirVisitaManual()" class="w-full rounded-xl py-2 border bg-slate-800 border-emerald-700 text-emerald-300 text-xs font-bold uppercase"><i class="fa-solid fa-plus"></i> Registrar visita manual</button>
 
             <!-- SECCIÓN 2: MÓDULO OCR -->
             <section class="bg-slate-850 border border-slate-800 rounded-2xl p-4 shadow-lg">
@@ -3482,6 +3485,73 @@
   }
 
   /* ---------------- deshacer ---------------- */
+  /* ---------------- visita manual ---------------- */
+  const vmSel = new Set();
+  function abrirVisitaManual() {
+    ensureVisitas();
+    vmSel.clear();
+    let m = document.getElementById('vmModal');
+    if (m) m.remove();
+    const f = document.getElementById('visitDate');
+    const hoy = new Date();
+    const iso = (f && f.value) || `${hoy.getFullYear()}-${pad2(hoy.getMonth() + 1)}-${pad2(hoy.getDate())}`;
+    m = document.createElement('div');
+    m.id = 'vmModal';
+    m.style.cssText = 'position:fixed;inset:0;z-index:9999;background:rgba(0,0,0,.75);display:flex;align-items:flex-end;justify-content:center';
+    m.innerHTML = `<div style="background:#0f172a;border:1px solid #334155;border-radius:16px 16px 0 0;width:100%;max-width:640px;max-height:85vh;display:flex;flex-direction:column;padding:12px;gap:8px;color:#e2e8f0">
+      <div class="text-sm font-bold uppercase font-mono">Registrar visita manual</div>
+      <div class="text-[11px] text-slate-400">Para clientes visitados que no compraron. No toca Caja.</div>
+      <input type="date" id="vmFecha" value="${iso}" class="bg-slate-800 border border-slate-700 rounded px-2 py-1 text-sm">
+      <input type="search" id="vmBuscar" placeholder="Buscar por N° de cliente, nombre o zona" oninput="vmRender()" class="bg-slate-800 border border-slate-700 rounded px-2 py-2 text-sm">
+      <div id="vmLista" style="overflow:auto;flex:1;min-height:120px" class="space-y-1"></div>
+      <div id="vmInfo" class="text-[11px] text-emerald-300 font-mono"></div>
+      <div class="flex gap-2"><button onclick="vmConfirmar()" class="flex-1 bg-emerald-600 text-white rounded py-2 text-xs font-bold uppercase">Registrar</button>
+      <button onclick="document.getElementById('vmModal').remove()" class="flex-1 bg-slate-800 border border-slate-700 rounded py-2 text-xs font-mono uppercase">Cerrar</button></div></div>`;
+    document.body.appendChild(m);
+    vmRender();
+  }
+  function vmRender() {
+    const q = normTxt(document.getElementById('vmBuscar').value);
+    const fecha = vmFechaDD();
+    const lista = [];
+    clients.forEach((c, i) => {
+      if (q && !normTxt([c.id, c.name, c.zone, (c.aliases || []).join(' ')].join(' ')).includes(q)) return;
+      lista.push(i);
+    });
+    const ver = lista.slice(0, 40);
+    document.getElementById('vmLista').innerHTML = ver.map(i => {
+      const c = clients[i];
+      const ya = vmYaVisitado(c, fecha);
+      return `<label class="flex items-center gap-2 bg-slate-800 border border-slate-700 rounded px-2 py-1 text-xs">
+        <input type="checkbox" ${ya ? 'disabled' : ''} ${vmSel.has(c) ? 'checked' : ''} onchange="vmTog(${i}, this.checked)">
+        <span class="flex-1 truncate">${c.id ? '<b>' + esc(c.id) + '</b> ' : ''}${esc(c.name)} <span class="text-slate-500">${esc(c.zone || '')}</span></span>
+        ${ya ? '<span class="text-emerald-400 text-[10px]">ya visitado</span>' : ''}</label>`;
+    }).join('') + (lista.length > 40 ? `<div class="text-[11px] text-slate-500">Mostrando 40 de ${lista.length}, afina la busqueda</div>` : '');
+    document.getElementById('vmInfo').textContent = vmSel.size ? `${vmSel.size} seleccionados` : '';
+  }
+  function vmFechaDD() {
+    const v = document.getElementById('vmFecha').value;
+    const m = String(v).match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    return m ? `${m[3]}-${m[2]}-${m[1]}` : '';
+  }
+  function vmYaVisitado(c, dd) {
+    const iso = normFechaVisita(dd);
+    return (c.visitDates || []).some(d => normFechaVisita(d) === iso);
+  }
+  function vmTog(i, on) { const c = clients[i]; if (on) vmSel.add(c); else vmSel.delete(c); document.getElementById('vmInfo').textContent = vmSel.size ? `${vmSel.size} seleccionados` : ''; }
+  function vmConfirmar() {
+    const fecha = vmFechaDD();
+    if (!fecha) { document.getElementById('vmInfo').textContent = 'Elegi una fecha.'; return; }
+    const arr = Array.from(vmSel).filter(c => clients.includes(c) && !vmYaVisitado(c, fecha));
+    if (!arr.length) { document.getElementById('vmInfo').textContent = 'Marca al menos un cliente.'; return; }
+    tomarSnapshot(`visita manual ${fecha} (${arr.length})`);
+    arr.forEach(c => { c.visitDates = c.visitDates || []; c.visitDates.push(fecha); c.visitDates.sort((a, b) => normFechaVisita(b).localeCompare(normFechaVisita(a))); });
+    vmSel.clear();
+    persistVisitas();
+    document.getElementById('vmInfo').textContent = `Registradas ${arr.length} visitas el ${fecha}. Podes deshacer desde el menu principal.`;
+    vmRender();
+  }
+
   function tomarSnapshot(label) {
     ensureVisitas();
     try {
@@ -3944,7 +4014,7 @@
     clients.forEach((c, i) => {
       const z = String(c.zone || '').trim();
       if (zf && (zf === '__sin' ? z : z !== zf)) return;
-      if (!q || [c.name, c.phone, c.address, z, (c.aliases || []).join(' ')].some(v => String(v || '').toLowerCase().includes(q))) list.push(i);
+      if (!q || [c.id, c.name, c.phone, c.address, z, (c.aliases || []).join(' ')].some(v => String(v || '').toLowerCase().includes(q))) list.push(i);
     });
     if (document.getElementById('ctAgrupar').checked) list.sort((a, b) => (String(clients[a].zone || 'zzz').trim() || 'zzz').localeCompare(String(clients[b].zone || 'zzz').trim() || 'zzz') || (clients[a].name || '').localeCompare(clients[b].name || ''));
     const shown = list.slice(0, CT_MAX);
@@ -3953,15 +4023,16 @@
     document.getElementById('ctList').innerHTML = shown.map(i => {
       const c = clients[i];
       const zHdr = String(c.zone || '').trim() || 'Sin zona';
-      const hdr = (agr && zHdr !== zPrevHdr) ? `<div class="text-xs font-bold text-emerald-400 font-mono uppercase pt-2">${esc(zHdr)} (${list.filter(k => (String(clients[k].zone || '').trim() || 'Sin zona') === zHdr).length})</div>` : '';
+      const hdr = (agr && zHdr !== zPrevHdr) ? `<div class="text-xs font-bold font-mono uppercase pt-2" style="color:${colorZona(zHdr)}">${esc(zHdr)}${zonaInactiva(zHdr) ? ' [inactiva]' : ''} (${list.filter(k => (String(clients[k].zone || '').trim() || 'Sin zona') === zHdr).length})</div>` : '';
       zPrevHdr = zHdr;
       const hasGeo = c.lat && c.lng;
       const maps = hasGeo ? `https://www.google.com/maps?q=${encodeURIComponent(c.lat + ',' + c.lng)}`
         : (c.address ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(c.address)}` : '');
       const inp = 'w-full bg-brand-bg border border-brand-border rounded px-2 py-1 text-xs';
-      return hdr + `<div class="bg-brand-card border border-brand-border rounded-xl p-2 space-y-1">
+      return hdr + `<div class="bg-brand-card border border-brand-border rounded-xl p-2 space-y-1" style="border-left:5px solid ${colorZona(zHdr)}">
         <label class="flex items-center gap-2 text-[10px] font-mono uppercase text-brand-textMuted"><input type="checkbox" ${selCt.has(c) ? 'checked' : ''} onchange="toggleSelCt(${i}, this.checked)"> Seleccionar para fusionar &middot; ${(c.visitDates || []).length} visitas</label>
-        <input class="${inp} font-bold" value="${esc(c.name)}" placeholder="Nombre" onchange="editContacto(${i},'name',this.value)">
+        <div class="flex gap-1"><input class="${inp} font-bold" style="max-width:5.5rem" inputmode="numeric" value="${esc(c.id)}" placeholder="N° cliente" onchange="editContacto(${i},'id',this.value)">
+        <input class="${inp} font-bold" value="${esc(c.name)}" placeholder="Nombre" onchange="editContacto(${i},'name',this.value)"></div>
         <input class="${inp} text-cyan-300" value="${esc((c.aliases || []).join('; '))}" placeholder="Local / nombre en el mapa (separar con ;)" onchange="editAliases(${i},this.value)">
         <input class="${inp}" list="ctZonas" value="${esc(c.zone)}" placeholder="Zona (ej: Ruta 84)" onchange="editContacto(${i},'zone',this.value)">
         <div class="grid grid-cols-2 gap-1">
@@ -4310,6 +4381,40 @@
   let mapaObj = null, mapaCapa = null;
   const PALETA = ['#10b981', '#22d3ee', '#f59e0b', '#ef4444', '#a78bfa', '#f472b6', '#84cc16', '#60a5fa', '#fb923c', '#2dd4bf'];
   function zonaDe(c) { return String(c.zone || '').trim() || 'Sin zona'; }
+  const ZONAS_KEY = 'zonas_cfg_v1';
+  function zonasCfg() { try { return JSON.parse(localStorage.getItem(ZONAS_KEY) || '{}') || {}; } catch (e) { return {}; } }
+  function zonasGuardar(cfg) { try { localStorage.setItem(ZONAS_KEY, JSON.stringify(cfg)); } catch (e) {} }
+  function zonasTodas() { return Array.from(new Set(clients.map(zonaDe))).sort(); }
+  function colorZona(z) {
+    const cfg = zonasCfg()[z];
+    if (zonaInactiva(z)) return '#64748b';
+    if (cfg && cfg.c) return cfg.c;
+    const todas = zonasTodas();
+    return PALETA[Math.max(0, todas.indexOf(z)) % PALETA.length];
+  }
+  function zonaInactiva(z) {
+    const cfg = zonasCfg()[z];
+    if (cfg && typeof cfg.off === 'boolean') return cfg.off;
+    return /paso carrasco/i.test(z);
+  }
+  function zonaSet(z, k, v) {
+    const cfg = zonasCfg(); const o = cfg[z] || {};
+    if (k === 'off') o.off = !!v; else o.c = v;
+    if (k === 'c' && o.off === undefined) o.off = zonaInactiva(z);
+    cfg[z] = o; zonasGuardar(cfg);
+    renderMapa(); renderPanelZonas();
+  }
+  function renderPanelZonas() {
+    const el = document.getElementById('mapaZonasPanel'); if (!el) return;
+    const cfg = zonasCfg();
+    el.innerHTML = zonasTodas().map(z => {
+      const base = (cfg[z] && cfg[z].c) || (function () { const t = zonasTodas(); return PALETA[Math.max(0, t.indexOf(z)) % PALETA.length]; })();
+      const n = clients.filter(c => zonaDe(c) === z).length;
+      return `<div class="flex items-center gap-2 text-xs py-1"><input type="color" value="${base}" onchange="zonaSet(${JSON.stringify(z).replace(/"/g, '&quot;')},'c',this.value)" style="width:32px;height:24px;background:none;border:0">
+        <span class="flex-1 truncate">${esc(z)} <span class="text-brand-textMuted">(${n})</span></span>
+        <label class="flex items-center gap-1 text-[10px] font-mono uppercase"><input type="checkbox" ${zonaInactiva(z) ? 'checked' : ''} onchange="zonaSet(${JSON.stringify(z).replace(/"/g, '&quot;')},'off',this.checked)"> Inactiva</label></div>`;
+    }).join('');
+  }
   function iniciarMapa() {
     ensureVisitas();
     const zonas = Array.from(new Set(clients.filter(c => c.lat && c.lng).map(zonaDe))).sort();
@@ -4330,13 +4435,16 @@
     const filtro = document.getElementById('mapaZona').value;
     const todas = Array.from(new Set(clients.filter(c => c.lat && c.lng).map(zonaDe))).sort();
     mapaCapa.clearLayers();
+    const ocultar = document.getElementById('mapaOcultarInact').checked;
+    renderPanelZonas();
     const pts = [];
     let sinCoord = 0;
     clients.forEach(c => {
       if (filtro && zonaDe(c) !== filtro) return;
+      if (ocultar && zonaInactiva(zonaDe(c))) return;
       const lat = parseFloat(c.lat), lng = parseFloat(c.lng);
       if (!isFinite(lat) || !isFinite(lng)) { if (!filtro || zonaDe(c) === filtro) sinCoord++; return; }
-      const color = PALETA[todas.indexOf(zonaDe(c)) % PALETA.length];
+      const color = colorZona(zonaDe(c));
       const alias = Array.isArray(c.aliases) && c.aliases.length ? `<br><i>${esc(c.aliases.join(' · '))}</i>` : '';
       L.circleMarker([lat, lng], { radius: 8, color: '#0a0f1c', weight: 2, fillColor: color, fillOpacity: 0.95 })
         .bindPopup(`<b>${esc(c.name)}</b>${alias}<br>${esc(c.address || '')}<br>Zona: ${esc(zonaDe(c))}<br><a href="https://www.google.com/maps?q=${lat},${lng}" target="_blank" rel="noopener">Abrir en Maps</a>`)
@@ -4345,7 +4453,7 @@
     });
     if (pts.length) mapaObj.fitBounds(pts, { padding: [30, 30], maxZoom: 16 }); else mapaObj.setView([-34.75, -56.06], 11);
     document.getElementById('mapaInfo').textContent = `${pts.length} comercios con ubicacion` + (sinCoord ? ` - ${sinCoord} sin coordenadas (completalas en Contactos)` : '');
-    document.getElementById('mapaLeyenda').innerHTML = (filtro ? [filtro] : todas).map(z => `<span class="flex items-center gap-1"><span style="width:10px;height:10px;border-radius:50%;background:${PALETA[todas.indexOf(z) % PALETA.length]};display:inline-block"></span>${esc(z)}</span>`).join('');
+    document.getElementById('mapaLeyenda').innerHTML = (filtro ? [filtro] : todas).map(z => `<span class="flex items-center gap-1"><span style="width:10px;height:10px;border-radius:50%;background:${colorZona(z)};display:inline-block"></span>${esc(z)}${zonaInactiva(z) ? ' (inactiva)' : ''}</span>`).join('');
   }
   refrescarResumen();
   window.addEventListener('load', () => setTimeout(() => { refrescarResumen(); autoCopia(); }, 800));
