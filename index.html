@@ -186,6 +186,7 @@
         </div>
         <input type="file" id="menuFileInput" accept="application/pdf,image/*" class="hidden" onchange="handleMenuFile(this)">
 
+        <label class="flex items-center gap-2 text-[11px] text-brand-textMuted"><input type="checkbox" id="cargaDirecta" checked onchange="try{localStorage.setItem('carga_directa_off', this.checked ? '' : '1')}catch(e){}"> Carga directa si la suma coincide con el total y la fecha es confiable</label>
         <div id="menuStatus" class="text-xs font-mono"></div>
 
         <!-- Revision antes de cargar -->
@@ -242,6 +243,11 @@
         <input id="ctSearch" oninput="renderContactos()" placeholder="Buscar nombre, telefono o direccion" class="flex-1 bg-brand-card border border-brand-border rounded-lg px-3 py-2 text-sm">
         <button onclick="exportarSoloContactos()" class="bg-brand-card border border-brand-border rounded-lg px-3 text-[10px] font-mono uppercase">Exportar contactos</button>
       </div>
+      <div class="flex gap-2 items-center">
+        <select id="ctZona" onchange="renderContactos()" class="flex-1 bg-brand-card border border-brand-border rounded-lg px-2 py-2 text-xs"></select>
+        <label class="flex items-center gap-1 text-[11px] text-brand-textMuted"><input type="checkbox" id="ctAgrupar" onchange="renderContactos()"> Agrupar por zona</label>
+      </div>
+      <datalist id="ctZonas"></datalist>
       <div class="flex gap-2">
         <input id="ctNewName" placeholder="Nuevo contacto" class="flex-1 bg-brand-card border border-brand-border rounded-lg px-3 py-2 text-sm">
         <button onclick="agregarContacto()" class="bg-emerald-600 rounded-lg px-3 text-xs font-bold uppercase">Agregar</button>
@@ -310,6 +316,7 @@
       <button id="masUndo" onclick="cerrarMas();deshacerUltimaCarga()" class="hidden w-full text-left bg-brand-bg border border-yellow-500/50 text-yellow-400 rounded-lg px-3 py-3 text-sm">Deshacer ultima carga</button>
       <button onclick="cerrarMas();abrirExterno(URL_GESTOR)" class="w-full text-left bg-brand-bg border border-brand-border rounded-lg px-3 py-3 text-sm text-cyan-300">Gestor de comercios &#8599;</button>
       <button onclick="cerrarMas();abrirExterno('https://www.google.com/maps')" class="w-full text-left bg-brand-bg border border-brand-border rounded-lg px-3 py-3 text-sm text-cyan-300">Google Maps &#8599;</button>
+      <div id="masCopias" class="space-y-2"></div>
       <button onclick="cerrarMas()" class="w-full bg-brand-bg border border-brand-border rounded-lg py-3 text-sm font-mono uppercase">Cerrar</button>
     </div>
   </div>
@@ -3638,6 +3645,7 @@
     if (!file) return;
     setMenuStatus('Detectando fecha...', false);
     const det = await detectarFechaImagen(file);
+    fechaConfiable = /^EXIF|nombre/.test(det.source);
     document.getElementById('menuDateInput').value = det.iso;
     document.getElementById('menuDateSource').textContent = 'Fecha detectada por: ' + det.source + ' (revisala)';
     setMenuStatus('Procesando...', false);
@@ -3688,14 +3696,57 @@
   }
 
   /* ---------------- revision y confirmacion ---------------- */
+  let fechaConfiable = false;
   let reviewRows = [];
   let reviewTotal = null;
+
+  function levRatio(a, b) {
+    if (a === b) return 1;
+    const m = a.length, n = b.length; if (!m || !n) return 0;
+    let prev = Array.from({ length: n + 1 }, (_, j) => j);
+    for (let i = 1; i <= m; i++) {
+      const cur = [i];
+      for (let j = 1; j <= n; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      prev = cur;
+    }
+    return 1 - prev[n] / Math.max(m, n);
+  }
+  // cliente existente parecido (no igual) al nombre leido: tipico error de OCR
+  function sugerirCliente(nombre) {
+    const n = normTxt(limpiarNombre(nombre));
+    if (n.length < 5 || n === 'cliente eventual') return null;
+    let best = null, bs = 0;
+    for (const c of clients) {
+      const ns = nombresDe(c);
+      if (ns.includes(n)) return null; // ya existe exacto (o es alias)
+      for (const m of ns) {
+        if (Math.abs(m.length - n.length) > 3) continue;
+        const r = levRatio(n, m);
+        if (r > bs) { bs = r; best = c; }
+      }
+    }
+    return bs >= 0.85 ? best : null;
+  }
+  function recalcSugerencia(r) { r.sug = sugerirCliente(r.client); if (!r.sug) r.unir = false; }
 
   function mostrarRevision(text) {
     const r = parseReporte(text);
     document.getElementById('menuFileInput').value = '';
     if (r.rows.length === 0) { setMenuStatus('No se encontraron filas con nombre e importe.', true); return; }
+    ensureVisitas();
     reviewRows = r.rows; reviewTotal = r.total;
+    reviewRows.forEach(recalcSugerencia);
+    // carga directa: fecha confiable + suma = total + dia sin datos + sin sugerencias de fusion
+    const sum = Math.round(reviewRows.reduce((a, x) => a + (+x.amount || 0), 0) * 100) / 100;
+    const iso = document.getElementById('menuDateInput').value;
+    const diaVacio = !((financeDatabase[iso] || []).length);
+    const directaOn = document.getElementById('cargaDirecta') && document.getElementById('cargaDirecta').checked;
+    if (directaOn && fechaConfiable && reviewTotal !== null && Math.abs(sum - reviewTotal) < 0.005 && diaVacio && !reviewRows.some(x => x.sug)) {
+      const totalOk = reviewTotal, nFilas = reviewRows.length;
+      confirmarCarga();
+      setMenuStatus(`Carga directa: ${nFilas} filas al ${isoToVisitasDate(iso)} (suma = total ${totalOk.toFixed(2)}). Podes deshacer.`, false);
+      return;
+    }
     setMenuStatus(`${r.rows.length} filas detectadas. Revisa y confirma.`, false);
     document.getElementById('reviewPanel').classList.remove('hidden');
     renderReview();
@@ -3710,13 +3761,14 @@
         <input value="${esc(r.client)}" onchange="editReview(${i},'client',this.value)" class="flex-1 min-w-0 bg-brand-bg border border-brand-border rounded px-2 py-1 text-xs uppercase">
         <input value="${esc(r.amount)}" inputmode="decimal" onchange="editReview(${i},'amount',this.value)" class="w-24 bg-brand-bg border border-brand-border rounded px-2 py-1 text-xs text-right">
         <button onclick="delReview(${i})" class="px-2 text-brand-danger">&times;</button>
-      </div>`).join('');
+      </div>
+      ${r.sug ? `<label class="flex items-center gap-2 text-[11px] text-amber-300 pl-1"><input type="checkbox" ${r.unir ? 'checked' : ''} onchange="reviewRows[${i}].unir=this.checked"> Parece ser "${esc(r.sug.name)}": unir con ese cliente</label>` : ''}`).join('');
     actualizarBadge();
     actualizarAvisoDia();
   }
   function editReview(i, k, v) {
     if (k === 'amount') { const n = parseFloat(String(v).replace(',', '.')); reviewRows[i].amount = isNaN(n) ? 0 : n; }
-    else reviewRows[i].client = v.trim().toUpperCase();
+    else { reviewRows[i].client = v.trim().toUpperCase(); recalcSugerencia(reviewRows[i]); renderReview(); return; }
     actualizarBadge();
   }
   function delReview(i) { reviewRows.splice(i, 1); renderReview(); }
@@ -3766,14 +3818,18 @@
     const iso = document.getElementById('menuDateInput').value;
     if (!iso) { setMenuStatus('Falta la fecha.', true); return; }
     const items = reviewRows
-      .map(r => ({ client: limpiarNombre(r.client).trim().toUpperCase() || 'CLIENTE EVENTUAL', amount: +r.amount || 0 }));
+      .map(r => ({ client: (r.unir && r.sug ? r.sug.name : limpiarNombre(r.client).trim().toUpperCase()) || 'CLIENTE EVENTUAL', amount: +r.amount || 0, alias: (r.unir && r.sug) ? limpiarNombre(r.client).trim() : '', cli: (r.unir && r.sug) ? r.sug : null }));
     if (!items.length) { setMenuStatus('No hay filas.', true); return; }
     ensureVisitas();
     tomarSnapshot(`carga ${iso} (${items.length} filas)`);
     if (!financeDatabase[iso]) financeDatabase[iso] = [];
-    items.forEach(it => financeDatabase[iso].push(it));
+    items.forEach(it => financeDatabase[iso].push({ client: it.client, amount: it.amount }));
     persistCaja();
-    items.forEach(it => syncClienteAVisitas(it.client, iso));
+    items.forEach(it => {
+      syncClienteAVisitas(it.client, iso);
+      if (it.cli && it.alias) fusionarAliases(it.cli, { name: it.alias });
+    });
+    items.forEach(it => { delete it.alias; delete it.cli; });
     persistVisitas();
     document.getElementById('reviewPanel').classList.add('hidden');
     reviewRows = []; reviewTotal = null;
@@ -3877,22 +3933,37 @@
   function renderContactos() {
     ensureVisitas();
     const q = (document.getElementById('ctSearch').value || '').trim().toLowerCase();
+    const selZ = document.getElementById('ctZona');
+    const zonasAll = Array.from(new Set(clients.map(c => String(c.zone || '').trim()).filter(Boolean))).sort();
+    const zPrev = selZ.value;
+    selZ.innerHTML = '<option value="">Todas las zonas</option><option value="__sin">Sin zona</option>' + zonasAll.map(z => `<option value="${esc(z)}">${esc(z)}</option>`).join('');
+    selZ.value = (zPrev === '__sin' || zonasAll.includes(zPrev)) ? zPrev : '';
+    document.getElementById('ctZonas').innerHTML = zonasAll.map(z => `<option value="${esc(z)}">`).join('');
+    const zf = selZ.value;
     const list = [];
     clients.forEach((c, i) => {
-      if (!q || [c.name, c.phone, c.address, (c.aliases || []).join(' ')].some(v => String(v || '').toLowerCase().includes(q))) list.push(i);
+      const z = String(c.zone || '').trim();
+      if (zf && (zf === '__sin' ? z : z !== zf)) return;
+      if (!q || [c.name, c.phone, c.address, z, (c.aliases || []).join(' ')].some(v => String(v || '').toLowerCase().includes(q))) list.push(i);
     });
+    if (document.getElementById('ctAgrupar').checked) list.sort((a, b) => (String(clients[a].zone || 'zzz').trim() || 'zzz').localeCompare(String(clients[b].zone || 'zzz').trim() || 'zzz') || (clients[a].name || '').localeCompare(clients[b].name || ''));
     const shown = list.slice(0, CT_MAX);
+    const agr = document.getElementById('ctAgrupar').checked; let zPrevHdr = null;
     document.getElementById('ctInfo').textContent = `${clients.length} contactos` + (list.length > CT_MAX ? ` - mostrando ${CT_MAX} de ${list.length}, afina la busqueda` : '');
     document.getElementById('ctList').innerHTML = shown.map(i => {
       const c = clients[i];
+      const zHdr = String(c.zone || '').trim() || 'Sin zona';
+      const hdr = (agr && zHdr !== zPrevHdr) ? `<div class="text-xs font-bold text-emerald-400 font-mono uppercase pt-2">${esc(zHdr)} (${list.filter(k => (String(clients[k].zone || '').trim() || 'Sin zona') === zHdr).length})</div>` : '';
+      zPrevHdr = zHdr;
       const hasGeo = c.lat && c.lng;
       const maps = hasGeo ? `https://www.google.com/maps?q=${encodeURIComponent(c.lat + ',' + c.lng)}`
         : (c.address ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(c.address)}` : '');
       const inp = 'w-full bg-brand-bg border border-brand-border rounded px-2 py-1 text-xs';
-      return `<div class="bg-brand-card border border-brand-border rounded-xl p-2 space-y-1">
+      return hdr + `<div class="bg-brand-card border border-brand-border rounded-xl p-2 space-y-1">
         <label class="flex items-center gap-2 text-[10px] font-mono uppercase text-brand-textMuted"><input type="checkbox" ${selCt.has(c) ? 'checked' : ''} onchange="toggleSelCt(${i}, this.checked)"> Seleccionar para fusionar &middot; ${(c.visitDates || []).length} visitas</label>
         <input class="${inp} font-bold" value="${esc(c.name)}" placeholder="Nombre" onchange="editContacto(${i},'name',this.value)">
         <input class="${inp} text-cyan-300" value="${esc((c.aliases || []).join('; '))}" placeholder="Local / nombre en el mapa (separar con ;)" onchange="editAliases(${i},this.value)">
+        <input class="${inp}" list="ctZonas" value="${esc(c.zone)}" placeholder="Zona (ej: Ruta 84)" onchange="editContacto(${i},'zone',this.value)">
         <div class="grid grid-cols-2 gap-1">
           <input class="${inp}" type="tel" value="${esc(c.phone)}" placeholder="Telefono" onchange="editContacto(${i},'phone',this.value)">
           <input class="${inp}" value="${esc(c.address)}" placeholder="Direccion" onchange="editContacto(${i},'address',this.value)">
@@ -4205,7 +4276,33 @@
   function abrirMas() {
     let snap = null; try { snap = localStorage.getItem(UNDO_KEY); } catch (e) {}
     document.getElementById('masUndo').classList.toggle('hidden', !snap);
+    const cop = [1, 2].map(k => { try { return { k, d: JSON.parse(localStorage.getItem('auto_copia_' + k) || 'null') }; } catch (e) { return { k, d: null }; } }).filter(x => x.d);
+    document.getElementById('masCopias').innerHTML = cop.map(x => `<button onclick="restaurarCopiaAuto(${x.k})" class="w-full text-left bg-brand-bg border border-brand-border rounded-lg px-3 py-3 text-sm text-emerald-300">Restaurar copia automatica del ${esc(new Date(x.d.ts).toLocaleDateString('es-UY'))}</button>`).join('');
     const s = document.getElementById('masSheet'); s.classList.remove('hidden'); s.classList.add('flex');
+  }
+  // copia automatica interna: una por dia como maximo, se guardan las 2 ultimas
+  function autoCopia() {
+    try {
+      if (!visitasIniciado && !localStorage.getItem(LOCAL_KEY_VISITAS) && !localStorage.getItem(LOCAL_KEY_CALENDARIO)) return;
+      const last = JSON.parse(localStorage.getItem('auto_copia_1') || 'null');
+      if (last && Date.now() - last.ts < 20 * 3600 * 1000) return;
+      const caja = JSON.stringify(financeDatabase), vis = visitasIniciado ? JSON.stringify(clients) : (localStorage.getItem(LOCAL_KEY_VISITAS) || '[]');
+      if (last) localStorage.setItem('auto_copia_2', JSON.stringify(last));
+      localStorage.setItem('auto_copia_1', JSON.stringify({ ts: Date.now(), caja, visitas: vis }));
+    } catch (e) { console.warn('autoCopia', e); }
+  }
+  function restaurarCopiaAuto(k) {
+    let d = null; try { d = JSON.parse(localStorage.getItem('auto_copia_' + k) || 'null'); } catch (e) {}
+    if (!d) return;
+    const f = new Date(d.ts).toLocaleDateString('es-UY');
+    if (!confirm(`Restaurar la copia automatica del ${f}? Se reemplazan los datos actuales (podes deshacer).`)) return;
+    cerrarMas();
+    ensureVisitas();
+    tomarSnapshot('restaurar copia del ' + f);
+    financeDatabase = JSON.parse(d.caja);
+    clients = JSON.parse(d.visitas);
+    persistCaja(); persistVisitas();
+    setMenuStatus('Copia automatica del ' + f + ' restaurada.', false);
   }
   function cerrarMas() { const s = document.getElementById('masSheet'); s.classList.add('hidden'); s.classList.remove('flex'); }
 
@@ -4251,7 +4348,8 @@
     document.getElementById('mapaLeyenda').innerHTML = (filtro ? [filtro] : todas).map(z => `<span class="flex items-center gap-1"><span style="width:10px;height:10px;border-radius:50%;background:${PALETA[todas.indexOf(z) % PALETA.length]};display:inline-block"></span>${esc(z)}</span>`).join('');
   }
   refrescarResumen();
-  window.addEventListener('load', () => setTimeout(refrescarResumen, 400));
+  window.addEventListener('load', () => setTimeout(() => { refrescarResumen(); autoCopia(); }, 800));
+  try { if (localStorage.getItem('carga_directa_off')) document.getElementById('cargaDirecta').checked = false; } catch (e) {}
   document.querySelectorAll('#bottomNav button[data-nav]').forEach(b => b.classList.toggle('nav-on', b.dataset.nav === 'menu'));
 </script>
 
