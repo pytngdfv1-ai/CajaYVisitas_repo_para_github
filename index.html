@@ -264,6 +264,20 @@
         <button onclick="importarUbicaciones()" class="flex-1 bg-brand-card border border-cyan-500/50 text-cyan-300 rounded-lg py-2 text-[10px] font-mono uppercase">Importar ubicaciones (.json)</button>
         <input type="file" id="ubiFile" accept=".json,.geojson" class="hidden" onchange="leerArchivoUbicaciones(this)">
       </div>
+      <div class="flex gap-2">
+        <button onclick="document.getElementById('tlFile').click()" class="flex-1 bg-brand-card border border-cyan-500/50 text-cyan-300 rounded-lg py-2 text-[10px] font-mono uppercase">Cronologia de Maps (visitas y ubicaciones por GPS)</button>
+        <input type="file" id="tlFile" accept=".json,application/json,text/plain" class="hidden" onchange="tlLeer(this)">
+      </div>
+      <div id="tlPanel" class="hidden bg-brand-card border border-cyan-500/50 rounded-xl p-2 space-y-2">
+        <div id="tlResumen" class="text-[10px] font-mono text-cyan-300"></div>
+        <div class="text-[10px] font-mono uppercase text-brand-textMuted">A. Visitas detectadas (parada a menos de 40 m de un cliente con ubicacion)</div>
+        <div id="tlVisitas" class="space-y-1 max-h-72 overflow-y-auto"></div>
+        <button onclick="tlAplicarVisitas()" class="w-full bg-brand-accent text-black rounded-lg py-2 text-xs font-bold uppercase">Agregar visitas marcadas</button>
+        <div class="text-[10px] font-mono uppercase text-brand-textMuted pt-1">B. Ubicaciones sugeridas para clientes sin coordenadas</div>
+        <div id="tlUbic" class="space-y-1 max-h-72 overflow-y-auto"></div>
+        <button onclick="tlAplicarUbic()" class="w-full bg-brand-accent text-black rounded-lg py-2 text-xs font-bold uppercase">Guardar ubicaciones marcadas</button>
+        <button onclick="tlCerrar()" class="w-full bg-brand-bg border border-brand-border rounded-lg py-2 text-xs font-mono uppercase">Cerrar</button>
+      </div>
       <details class="bg-brand-card border border-brand-border rounded-xl">
         <summary class="px-3 py-2 text-[10px] font-mono uppercase text-brand-textMuted cursor-pointer">Herramientas de contactos</summary>
         <div class="p-2 grid grid-cols-1 gap-1 text-xs">
@@ -4515,6 +4529,120 @@
       } catch (e) { ocupado = false; A.exitApp(); }
     });
   })();
+
+  /* ---------------- cronologia de Maps: visitas y ubicaciones por GPS ---------------- */
+  let tlStops = [], tlHome = [], tlVis = [], tlUb = [];
+  function tlLL(s) { const m = String(s || '').match(/-?\d+\.\d+/g); return m && m.length >= 2 ? [parseFloat(m[0]), parseFloat(m[1])] : null; }
+  function tlDist(a, b) {
+    const R = 6371000, p = Math.PI / 180;
+    const x = Math.sin((b[0] - a[0]) * p / 2) ** 2 + Math.cos(a[0] * p) * Math.cos(b[0] * p) * Math.sin((b[1] - a[1]) * p / 2) ** 2;
+    return 2 * R * Math.asin(Math.sqrt(x));
+  }
+  function tlMsg(t, err) { const el = document.getElementById('ctInfo'); if (el) { el.textContent = t; el.style.color = err ? '#f87171' : ''; } }
+  function tlLeer(inp) {
+    const f = inp.files[0]; if (!f) return;
+    tlMsg('Leyendo la Cronologia (puede tardar unos segundos)...');
+    const r = new FileReader();
+    r.onload = e => setTimeout(() => tlProcesar(e.target.result), 50);
+    r.onerror = () => tlMsg('No se pudo leer el archivo.', true);
+    r.readAsText(f); inp.value = '';
+  }
+  function tlProcesar(txt) {
+    let d;
+    try { d = JSON.parse(txt); } catch (e) { tlMsg('Archivo JSON invalido o vacio (0 bytes).', true); return; }
+    if (!d || !Array.isArray(d.semanticSegments)) { tlMsg('No es una Cronologia de Maps (falta semanticSegments).', true); return; }
+    ensureVisitas();
+    tlStops = [];
+    d.semanticSegments.forEach(sg => {
+      const v = sg.visit; if (!v || !v.topCandidate || !v.topCandidate.placeLocation) return;
+      const ll = tlLL(v.topCandidate.placeLocation.latLng); if (!ll) return;
+      const mins = Math.round((new Date(sg.endTime) - new Date(sg.startTime)) / 60000);
+      tlStops.push({ d: String(sg.startTime).slice(0, 10), t: String(sg.startTime).slice(11, 16), mins: isFinite(mins) ? mins : 0, p: ll });
+    });
+    tlHome = ((d.userLocationProfile && d.userLocationProfile.frequentPlaces) || []).filter(x => /HOME|WORK/i.test(x.label || '')).map(x => tlLL(x.placeLocation)).filter(Boolean);
+    tlStops = tlStops.filter(s => s.mins >= 2 && !tlHome.some(h => tlDist(h, s.p) < 60));
+    const dias = Array.from(new Set(tlStops.map(s => s.d))).sort();
+    tlCalcular();
+    document.getElementById('tlPanel').classList.remove('hidden');
+    document.getElementById('tlResumen').textContent = `${tlStops.length} paradas en ${dias.length} dias (${dias[0] || '-'} a ${dias[dias.length - 1] || '-'}). Casa y trabajo excluidos. Revisa y marca lo que sirva.`;
+    tlRender();
+    tlMsg('Cronologia leida.');
+  }
+  function tlCalcular() {
+    const R = 40;
+    const loc = []; clients.forEach((c, i) => { const la = parseFloat(c.lat), ln = parseFloat(c.lng); if (isFinite(la) && isFinite(ln) && (la || ln)) loc.push({ i, p: [la, ln] }); });
+    // A. visitas
+    const agg = {}; const sinCliente = [];
+    tlStops.forEach(s => {
+      let best = null, bd = R + 1;
+      loc.forEach(l => { const dd = tlDist(l.p, s.p); if (dd < bd) { bd = dd; best = l; } });
+      if (best) { const k = s.d + '|' + best.i; const a = agg[k] || (agg[k] = { d: s.d, i: best.i, t: s.t, mins: 0 }); a.mins += s.mins; if (s.t < a.t) a.t = s.t; }
+      else sinCliente.push(s);
+    });
+    tlVis = Object.values(agg).filter(a => !(clients[a.i].visitDates || []).some(x => normFechaVisita(x) === a.d)).sort((a, b) => b.d.localeCompare(a.d) || a.t.localeCompare(b.t));
+    tlVis.forEach(a => a.sel = true);
+    // B. ubicaciones: agrupar paradas sin cliente
+    const cl = [];
+    sinCliente.forEach(s => { let k = cl.find(c => tlDist(c.p, s.p) < R); if (!k) cl.push(k = { p: s.p, days: new Set() }); k.days.add(s.d); });
+    const diasTl = new Set(tlStops.map(s => s.d));
+    const out = [];
+    clients.forEach((c, i) => {
+      const la = parseFloat(c.lat), ln = parseFloat(c.lng);
+      if (isFinite(la) && isFinite(ln) && (la || ln)) return;
+      const dc = new Set((c.visitDates || []).map(normFechaVisita).filter(x => diasTl.has(x)));
+      if (dc.size < 2) return;
+      let best = null, bs = 0;
+      cl.forEach(k => {
+        let a = 0; dc.forEach(x => { if (k.days.has(x)) a++; });
+        if (a < 2) return;
+        const rec = a / dc.size, prec = a / k.days.size, sc = rec * prec;
+        if (sc > bs) { bs = sc; best = { k, a, rec, prec }; }
+      });
+      if (best && best.rec >= 0.5) out.push({ i, k: best.k, a: best.a, n: dc.size, tot: best.k.days.size, rec: best.rec, prec: best.prec });
+    });
+    const usos = {}; out.forEach(o => { const key = o.k.p.join(','); usos[key] = (usos[key] || 0) + 1; });
+    out.forEach(o => { o.comp = usos[o.k.p.join(',')] > 1; o.sel = !o.comp && o.a >= 3 && o.rec >= 0.7 && o.prec >= 0.6; });
+    tlUb = out.sort((a, b) => (a.comp - b.comp) || (b.rec * b.prec - a.rec * a.prec));
+  }
+  function tlRender() {
+    document.getElementById('tlVisitas').innerHTML = tlVis.length ? tlVis.slice(0, 300).map((a, k) => `
+      <label class="flex items-center gap-2 bg-brand-bg border border-brand-border rounded px-2 py-1 text-[11px]">
+        <input type="checkbox" ${a.sel ? 'checked' : ''} onchange="tlVis[${k}].sel=this.checked">
+        <span class="font-mono text-brand-textMuted">${fechaVisitaDDMMYYYY(a.d)} ${a.t}</span>
+        <span class="flex-1 truncate">${esc(clients[a.i].name)}</span><span class="text-brand-textMuted">${a.mins} min</span></label>`).join('')
+      + (tlVis.length > 300 ? `<div class="text-[10px] text-brand-textMuted">Mostrando 300 de ${tlVis.length}</div>` : '')
+      : '<div class="text-[11px] text-brand-textMuted">No hay visitas nuevas por agregar (o los clientes todavia no tienen ubicacion).</div>';
+    document.getElementById('tlUbic').innerHTML = tlUb.length ? tlUb.map((o, k) => `
+      <div class="bg-brand-bg border border-brand-border rounded px-2 py-1 text-[11px] space-y-0.5">
+        <label class="flex items-center gap-2"><input type="checkbox" ${o.sel ? 'checked' : ''} onchange="tlUb[${k}].sel=this.checked">
+          <b class="flex-1 truncate">${esc(clients[o.i].name)}</b>
+          <a href="https://www.google.com/maps?q=${o.k.p[0]},${o.k.p[1]}" target="_blank" class="text-cyan-400">ver</a></label>
+        <div class="text-[10px] text-brand-textMuted">Coincide en ${o.a} de ${o.n} dias de visita; el lugar aparece ${o.tot} dias en total${o.comp ? ' - <span class="text-yellow-400">lo comparte con otro cliente, revisalo</span>' : ''}</div>
+      </div>`).join('') : '<div class="text-[11px] text-brand-textMuted">No hay sugerencias (hacen falta clientes sin ubicacion con 2 o mas dias de visita dentro de la Cronologia).</div>';
+  }
+  function tlAplicarVisitas() {
+    const sel = tlVis.filter(a => a.sel && clients[a.i]);
+    if (!sel.length) { tlMsg('Nada marcado.'); return; }
+    tomarSnapshot(`visitas por GPS (${sel.length})`);
+    sel.forEach(a => {
+      const c = clients[a.i]; c.visitDates = c.visitDates || [];
+      if (!c.visitDates.some(x => normFechaVisita(x) === a.d)) c.visitDates.push(fechaVisitaDDMMYYYY(a.d));
+      c.visitDates.sort((x, y) => normFechaVisita(y).localeCompare(normFechaVisita(x)));
+    });
+    persistVisitas();
+    tlCalcular(); tlRender(); refreshUndoBtn();
+    tlMsg(`Se agregaron ${sel.length} visitas. Podes deshacer desde el menu principal.`);
+  }
+  function tlAplicarUbic() {
+    const sel = tlUb.filter(o => o.sel && clients[o.i] && !(clients[o.i].lat && clients[o.i].lng));
+    if (!sel.length) { tlMsg('Nada marcado.'); return; }
+    tomarSnapshot(`ubicaciones por GPS (${sel.length})`);
+    sel.forEach(o => { clients[o.i].lat = String(o.k.p[0]); clients[o.i].lng = String(o.k.p[1]); });
+    persistVisitas();
+    tlCalcular(); tlRender(); renderContactos(); refreshUndoBtn();
+    tlMsg(`Se guardaron ${sel.length} ubicaciones. Podes deshacer desde el menu principal.`);
+  }
+  function tlCerrar() { document.getElementById('tlPanel').classList.add('hidden'); tlStops = []; tlVis = []; tlUb = []; }
 
   /* ---------------- mapa por zona ---------------- */
   let mapaObj = null, mapaCapa = null;
