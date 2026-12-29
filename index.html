@@ -261,7 +261,7 @@
         <button onclick="agregarContacto()" class="bg-emerald-600 rounded-lg px-3 text-xs font-bold uppercase">Agregar</button>
       </div>
       <div class="flex gap-2">
-        <button onclick="importarUbicaciones()" class="flex-1 bg-brand-card border border-cyan-500/50 text-cyan-300 rounded-lg py-2 text-[10px] font-mono uppercase">Importar ubicaciones (.json)</button>
+        <button onclick="importarUbicaciones()" class="flex-1 bg-brand-card border border-cyan-500/50 text-cyan-300 rounded-lg py-2 text-[10px] font-mono uppercase">Importar ubicaciones / datos (.json)</button>
         <input type="file" id="ubiFile" accept=".json,.geojson" class="hidden" onchange="leerArchivoUbicaciones(this)">
       </div>
       <div class="flex gap-2">
@@ -294,7 +294,7 @@
       <div id="ctSelBar" class="hidden bg-brand-card border border-amber-500/60 rounded-xl p-2 space-y-2"></div>
       <datalist id="ctNames"></datalist>
       <div id="ubiPanel" class="hidden bg-brand-card border border-cyan-500/50 rounded-xl p-2 space-y-2">
-        <div class="text-[10px] font-mono uppercase text-cyan-300">Cruces de ubicaciones (solo completa lat/lng vacios)</div>
+        <div class="text-[10px] font-mono uppercase text-cyan-300">Cruces de ubicaciones y datos (solo completa campos vacios)</div>
         <div id="ubiRows" class="space-y-1 max-h-96 overflow-y-auto"></div>
         <div class="flex gap-2">
           <button onclick="aplicarUbicaciones()" class="flex-1 bg-brand-accent text-black rounded-lg py-2 text-xs font-bold uppercase">Aplicar seleccionadas</button>
@@ -4142,8 +4142,11 @@
     const out = [];
     if (Array.isArray(data)) {
       data.forEach(o => {
-        const lat = parseFloat(o.lat), lng = parseFloat(o.lng);
-        if (o.nombre && isFinite(lat) && isFinite(lng)) out.push({ nombre: String(o.nombre), direccion: o.direccion || '', lat, lng, exacta: /exact/i.test(o.precision || ''), cliente: String(o.cliente || o.alias || '').trim() });
+        const nombre = o.nombre || o.cliente; if (!nombre) return;
+        const lat = parseFloat(o.lat), lng = parseFloat(o.lng), tc = isFinite(lat) && isFinite(lng);
+        const it = { nombre: String(nombre), direccion: o.direccion || '', lat: tc ? lat : null, lng: tc ? lng : null, exacta: /exact/i.test(o.precision || '') || !tc, cliente: String(o.cliente || o.alias || '').trim(),
+          id: String(o.id || '').trim(), phone: String(o.telefono || o.phone || '').trim(), zone: String(o.zona || o.zone || '').trim() };
+        if (tc || it.id || it.phone || it.zone || it.direccion) out.push(it);
       });
     } else if (data && Array.isArray(data.features)) { // GeoJSON (Takeout: Lugares guardados)
       data.features.forEach(f => {
@@ -4177,9 +4180,11 @@
     document.getElementById('ctNames').innerHTML = clients.map(c => `<option value="${esc(c.name)}">`).join('');
     ubiItems.forEach(u => {
       // si el archivo trae "cliente" (nombre de la persona), tiene prioridad para emparejar
-      u.ci = u.cliente ? mejorCliente(u.cliente) : -1;
+      u.ci = u.id ? clients.findIndex(c => String(c.id || '').trim() === u.id) : -1;
+      if (u.ci < 0 && u.cliente) u.ci = resolverCliente(u.cliente);
+      if (u.ci < 0 && u.cliente) u.ci = mejorCliente(u.cliente);
       if (u.ci < 0) u.ci = mejorCliente(u.nombre);
-      u.sel = u.exacta && u.ci >= 0;
+      u.sel = (u.exacta || u.id) && u.ci >= 0;
       u.txt = u.ci >= 0 ? clients[u.ci].name : (u.cliente || '');
     });
     renderUbicaciones();
@@ -4202,6 +4207,7 @@
     const i = resolverCliente(u.txt);
     if (i < 0) return 'NUEVO contacto';
     const c = clients[i];
+    if (u.lat == null) return 'completa datos (N°, telefono, direccion, zona)';
     return c.lat && c.lng ? 'ya tiene ubicacion (se omite)' : 'completa ubicacion';
   }
   function renderUbicaciones() {
@@ -4210,7 +4216,7 @@
         <label class="flex items-center gap-2"><input type="checkbox" ${u.sel ? 'checked' : ''} onchange="ubiItems[${k}].sel=this.checked">
           <b class="truncate">${esc(u.nombre)}</b> <span class="${u.exacta ? 'text-emerald-400' : 'text-yellow-400'}">${u.exacta ? 'Exacta' : 'Aprox.'}</span></label>
         <input list="ctNames" value="${esc(u.txt)}" placeholder="Cliente (elegi o escribi uno nuevo)" onchange="ubiItems[${k}].txt=this.value;document.getElementById('ubiSt${k}').textContent=estadoUbi(ubiItems[${k}])" class="w-full bg-brand-card border border-brand-border rounded px-2 py-1 text-xs">
-        <div class="text-[10px] font-mono text-brand-textMuted">${u.lat}, ${u.lng} &rarr; <span id="ubiSt${k}">${estadoUbi(u)}</span></div>
+        <div class="text-[10px] font-mono text-brand-textMuted">${u.lat == null ? ['N° ' + (u.id || '-'), u.phone, u.zone].filter(Boolean).join(' | ') : u.lat + ', ' + u.lng} &rarr; <span id="ubiSt${k}">${estadoUbi(u)}</span></div>
       </div>`).join('');
   }
   function cerrarUbicaciones() { document.getElementById('ubiPanel').classList.add('hidden'); ubiItems = []; }
@@ -4226,8 +4232,11 @@
         i = clients.length - 1; nuevos++;
       }
       const c = clients[i];
-      if (!(c.lat && c.lng)) { c.lat = String(u.lat); c.lng = String(u.lng); comp++; } else omit++;
+      if (u.lat != null) { if (!(c.lat && c.lng)) { c.lat = String(u.lat); c.lng = String(u.lng); comp++; } else omit++; }
       if (!c.address && u.direccion) c.address = u.direccion;
+      if (!c.id && u.id) c.id = u.id;
+      if (!c.phone && u.phone) c.phone = u.phone;
+      if (!c.zone && u.zone) c.zone = u.zone;
       const nu = normTxt(u.nombre);
       if (nu && !esNombreCodigo(u.nombre) && !nombresDe(c).includes(nu)) { c.aliases = (c.aliases || []).concat(u.nombre.trim()); }
     });
