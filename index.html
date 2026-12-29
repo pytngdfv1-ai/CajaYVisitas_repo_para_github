@@ -229,6 +229,14 @@
           </button>
           <input type="file" id="unifiedImportInput" accept=".json" class="hidden" onchange="importUnifiedBackup(this)">
         </div>
+        <div class="border-t border-brand-border pt-2 space-y-1">
+          <div class="text-[10px] font-mono uppercase text-brand-textMuted">Respaldo automatico en archivo</div>
+          <p class="text-[10px] text-brand-textMuted">Elegi una carpeta del celular (ej. Documentos/RespaldoCaja) y otra de la nube (ej. una carpeta de Drive). Se crea un archivo nuevo, se verifica y recien ahi se borra el anterior.</p>
+          <div class="flex gap-2 items-center"><button onclick="raElegir('f1')" class="bg-brand-bg border border-brand-border rounded-lg px-2 py-2 text-[10px] font-mono uppercase">Carpeta del celular</button><span id="raF1" class="text-[10px] text-brand-textMuted truncate flex-1"></span><button onclick="raQuitar('f1')" class="text-[10px] text-brand-danger">quitar</button></div>
+          <div class="flex gap-2 items-center"><button onclick="raElegir('f2')" class="bg-brand-bg border border-brand-border rounded-lg px-2 py-2 text-[10px] font-mono uppercase">Carpeta en la nube</button><span id="raF2" class="text-[10px] text-brand-textMuted truncate flex-1"></span><button onclick="raQuitar('f2')" class="text-[10px] text-brand-danger">quitar</button></div>
+          <button onclick="raRespaldar('manual', false)" class="w-full bg-brand-bg border border-brand-border hover:border-brand-accent rounded-lg py-2 text-[10px] font-mono uppercase">Respaldar ahora en las carpetas</button>
+          <div id="raEstado" class="text-[10px] font-mono text-brand-textMuted"></div>
+        </div>
       </div>
 
     </main>
@@ -4163,6 +4171,14 @@
     renderUbicaciones();
     document.getElementById('ubiPanel').classList.remove('hidden');
   }
+  function esNombreCodigo(n) {
+    const t = String(n || '').trim();
+    if (!t) return true;
+    if (/^-?\d{1,3}[.,]\d+[\s,;]+-?\d{1,3}[.,]\d+$/.test(t)) return true; // coordenadas
+    if (/^[0-9A-Z]{4,8}\+[0-9A-Z]{2,}/i.test(t)) return true; // plus code
+    if (!/\s/.test(t) && t.length >= 6 && /\d/.test(t) && /[a-z]/i.test(t) && /^[a-z0-9_-]+$/i.test(t)) return true; // codigo alfanumerico
+    return false;
+  }
   function resolverCliente(txt) {
     const n = normTxt(txt); if (!n) return -1;
     return clients.findIndex(c => normTxt(c.name) === n);
@@ -4199,7 +4215,7 @@
       if (!(c.lat && c.lng)) { c.lat = String(u.lat); c.lng = String(u.lng); comp++; } else omit++;
       if (!c.address && u.direccion) c.address = u.direccion;
       const nu = normTxt(u.nombre);
-      if (nu && !nombresDe(c).includes(nu)) { c.aliases = (c.aliases || []).concat(u.nombre.trim()); }
+      if (nu && !esNombreCodigo(u.nombre) && !nombresDe(c).includes(nu)) { c.aliases = (c.aliases || []).concat(u.nombre.trim()); }
     });
     persistVisitas();
     cerrarUbicaciones();
@@ -4376,6 +4392,129 @@
     setMenuStatus('Copia automatica del ' + f + ' restaurada.', false);
   }
   function cerrarMas() { const s = document.getElementById('masSheet'); s.classList.add('hidden'); s.classList.remove('flex'); }
+
+  /* ---------------- respaldo automatico en archivo (2 carpetas) ---------------- */
+  const RA_KEY = 'resp_archivo_cfg_v1', RA_PEND = 'resp_archivo_pend', RA_LAST = 'resp_archivo_last', RA_PREFIX = 'CajaYVisitas_auto_';
+  function raCfg() { try { return JSON.parse(localStorage.getItem(RA_KEY) || '{}') || {}; } catch (e) { return {}; } }
+  function raGuardarCfg(c) { try { localStorage.setItem(RA_KEY, JSON.stringify(c)); } catch (e) {} }
+  function raPlugin() {
+    return (window.Capacitor && Capacitor.isNativePlatform && Capacitor.isNativePlatform() && Capacitor.Plugins && Capacitor.Plugins.BackupFolderPlugin) || null;
+  }
+  function raPendiente() { try { return localStorage.getItem(RA_PEND) === '1'; } catch (e) { return false; } }
+  function raSetPend(v) { try { localStorage.setItem(RA_PEND, v ? '1' : ''); } catch (e) {} }
+  function raMsg(t, err) { const el = document.getElementById('raEstado'); if (el) { el.textContent = t; el.style.color = err ? '#f87171' : ''; } }
+  function raNombreCarpeta(u) { try { return decodeURIComponent(String(u).split('/tree/').pop()).replace(/^primary:/, '') || u; } catch (e) { return u; } }
+  function raRender() {
+    const c = raCfg();
+    ['f1', 'f2'].forEach(k => { const el = document.getElementById(k === 'f1' ? 'raF1' : 'raF2'); if (el) el.textContent = c[k] ? raNombreCarpeta(c[k]) : 'sin elegir'; });
+    let last = null; try { last = JSON.parse(localStorage.getItem(RA_LAST) || 'null'); } catch (e) {}
+    if (last) {
+      const f = new Date(last.ts).toLocaleString('es-UY');
+      const det = ['f1', 'f2'].filter(k => last.res && last.res[k]).map(k => (k === 'f1' ? 'celular' : 'nube') + ': ' + (last.res[k] === 'ok' ? 'OK' : 'FALLO')).join(' - ');
+      const fallo = ['f1', 'f2'].some(k => last.res && last.res[k] && last.res[k] !== 'ok');
+      raMsg(`Ultimo respaldo en archivo: ${f} (${det})` + (fallo ? '. Revisa la carpeta que fallo.' : ''), fallo);
+    } else raMsg('Todavia no hay respaldos en archivo.', false);
+  }
+  async function raElegir(k) {
+    const P = raPlugin();
+    if (!P) { raMsg('Solo funciona en la app del celular.', true); return; }
+    try {
+      const r = await P.pickFolder();
+      const c = raCfg(); c[k] = r.uri; raGuardarCfg(c); raRender();
+      raMsg('Carpeta guardada. Toca "Respaldar ahora" para probar.', false);
+    } catch (e) {
+      if (!/cancel/i.test(String(e && (e.message || e)))) raMsg('Error al elegir carpeta: ' + (e.message || e), true);
+    }
+  }
+  function raQuitar(k) { const c = raCfg(); delete c[k]; raGuardarCfg(c); raRender(); }
+  function raContenido() {
+    ensureVisitas();
+    const backup = { rows_por_dia: {}, clientes_visitas: clients };
+    Object.keys(financeDatabase).forEach(k => { backup.rows_por_dia[`daily-data-${k}`] = { rows: financeDatabase[k] }; });
+    return JSON.stringify(backup, null, 2);
+  }
+  let raEnCurso = false;
+  async function raRespaldar(motivo, silencioso) {
+    const cfg = raCfg(); const ks = ['f1', 'f2'].filter(k => cfg[k]);
+    const P = raPlugin();
+    if (!P) { if (!silencioso) raMsg('Solo funciona en la app del celular.', true); return { ok: false }; }
+    if (!ks.length) { if (!silencioso) raMsg('Elegi al menos una carpeta.', true); return { ok: false, sinConfig: true }; }
+    if (raEnCurso) return { ok: false };
+    raEnCurso = true;
+    if (!silencioso) raMsg('Respaldando...', false);
+    const d = new Date(), p2 = pad2;
+    const name = `${RA_PREFIX}${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}_${p2(d.getHours())}${p2(d.getMinutes())}${p2(d.getSeconds())}.json`;
+    const content = raContenido(); const res = {};
+    for (const k of ks) {
+      try { const r = await P.writeBackup({ treeUri: cfg[k], fileName: name, content, prefix: RA_PREFIX }); res[k] = r && r.ok ? 'ok' : 'error'; }
+      catch (e) { res[k] = 'error: ' + (e && (e.message || e)); }
+    }
+    raEnCurso = false;
+    const okAny = ks.some(k => res[k] === 'ok');
+    try { localStorage.setItem(RA_LAST, JSON.stringify({ ts: Date.now(), res, motivo })); } catch (e) {}
+    if (okAny) { raSetPend(false); marcarRespaldo(); }
+    raRender();
+    return { ok: okAny, res };
+  }
+  // marcar cambios pendientes de respaldar
+  ['persistCaja', 'persistVisitas'].forEach(n => {
+    const f = window[n];
+    window[n] = function () { raSetPend(true); return f.apply(this, arguments); };
+  });
+  (function () {
+    const f = window.confirmarCarga;
+    window.confirmarCarga = function () { const r = f.apply(this, arguments); setTimeout(() => raRespaldar('carga', true), 400); return r; };
+  })();
+  window.addEventListener('load', () => setTimeout(() => {
+    raRender();
+    const c = raCfg();
+    let last = null; try { last = JSON.parse(localStorage.getItem(RA_LAST) || 'null'); } catch (e) {}
+    if ((c.f1 || c.f2) && raPlugin() && (raPendiente() || !last || Date.now() - last.ts > 24 * 3600 * 1000)) raRespaldar('inicio', true);
+  }, 1500));
+  // boton atras: volver al menu; en el menu, preguntar si hay cambios sin respaldar
+  function raDialogoSalir() {
+    return new Promise(res => {
+      const m = document.createElement('div');
+      m.style.cssText = 'position:fixed;inset:0;z-index:99999;background:rgba(0,0,0,.8);display:flex;align-items:center;justify-content:center;padding:16px';
+      const tiene = raCfg().f1 || raCfg().f2;
+      m.innerHTML = `<div style="background:#0f172a;border:1px solid #334155;border-radius:14px;padding:14px;max-width:360px;width:100%;color:#e2e8f0" class="space-y-2">
+        <div class="text-sm font-bold">Hay cambios sin respaldar</div>
+        <div class="text-[11px] text-slate-400">${tiene ? 'Queres respaldar en tus carpetas antes de salir?' : 'No hay carpetas de respaldo elegidas. Podes elegirlas en el menu principal.'}</div>
+        ${tiene ? '<button id="raSi" class="w-full bg-emerald-600 text-white rounded py-2 text-xs font-bold uppercase">Respaldar y salir</button>' : ''}
+        <button id="raNo" class="w-full bg-slate-800 border border-slate-700 rounded py-2 text-xs font-mono uppercase">Salir sin respaldar</button>
+        <button id="raQ" class="w-full bg-slate-800 border border-slate-700 rounded py-2 text-xs font-mono uppercase">Quedarme</button></div>`;
+      document.body.appendChild(m);
+      const fin = v => { m.remove(); res(v); };
+      if (tiene) m.querySelector('#raSi').onclick = () => fin('si');
+      m.querySelector('#raNo').onclick = () => fin('no');
+      m.querySelector('#raQ').onclick = () => fin('q');
+    });
+  }
+  (function () {
+    const A = window.Capacitor && Capacitor.Plugins && Capacitor.Plugins.App;
+    if (!A || !A.addListener) return;
+    let ocupado = false;
+    A.addListener('backButton', async () => {
+      if (ocupado) return;
+      const vm = document.getElementById('vmModal'); if (vm) { vm.remove(); return; }
+      const ms = document.getElementById('masSheet'); if (ms && !ms.classList.contains('hidden')) { cerrarMas(); return; }
+      const act = document.querySelector('[id^="screen-"]:not(.hidden-screen)');
+      if (act && act.id !== 'screen-menu') { volverAlMenu(); return; }
+      ocupado = true;
+      try {
+        if (raPendiente()) {
+          const r = await raDialogoSalir();
+          if (r === 'q') { ocupado = false; return; }
+          if (r === 'si') {
+            const o = await raRespaldar('salir', true);
+            if (!o.ok && !confirm('El respaldo fallo. Salir igual?')) { ocupado = false; return; }
+          }
+        }
+        ocupado = false;
+        A.exitApp();
+      } catch (e) { ocupado = false; A.exitApp(); }
+    });
+  })();
 
   /* ---------------- mapa por zona ---------------- */
   let mapaObj = null, mapaCapa = null;
