@@ -4122,15 +4122,31 @@
     return String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim();
   }
   function nombresDe(c) { return [c.name].concat(Array.isArray(c.aliases) ? c.aliases : []).map(normTxt).filter(Boolean); }
+  const PALABRAS_GENERICAS = new Set(['alm', 'almacen', 'prov', 'aut', 'kiosco', 'panad', 'panaderia', 'super', 'market', 'mini', 'despensa', 'los', 'las', 'del', 'sas', 'tu']);
+  // coincidencia fuerte: nombre exacto, o el nombre truncado a 20 caracteres como en las hojas
+  function matchFuerte(txt) {
+    const n = normTxt(txt); if (!n) return -1;
+    const ord = x => x.split(' ').sort().join(' ');
+    const no = ord(n);
+    for (let i = 0; i < clients.length; i++) {
+      for (const m of nombresDe(clients[i])) {
+        if (m === n) return i;
+        if (n.indexOf(' ') > 0 && ord(m) === no) return i;
+        if (m.length >= 15 && n.length > m.length && n.startsWith(m)) return i;
+        if (n.length >= 15 && m.length > n.length && m.startsWith(n)) return i;
+      }
+    }
+    return -1;
+  }
   function mejorCliente(nombre) {
     const n = normTxt(nombre); if (!n) return -1;
     let ex = clients.findIndex(c => nombresDe(c).includes(n));
     if (ex >= 0) return ex;
-    const tk = new Set(n.split(' ').filter(w => w.length > 2));
+    const tk = new Set(n.split(' ').filter(w => w.length > 2 && !PALABRAS_GENERICAS.has(w)));
     let best = -1, bs = 0;
     clients.forEach((c, i) => nombresDe(c).forEach(m => {
       if (m.length > 3 && (m.includes(n) || n.includes(m))) { if (0.9 > bs) { bs = 0.9; best = i; } return; }
-      const t2 = new Set(m.split(' ').filter(w => w.length > 2));
+      const t2 = new Set(m.split(' ').filter(w => w.length > 2 && !PALABRAS_GENERICAS.has(w)));
       if (!tk.size || !t2.size) return;
       let inter = 0; tk.forEach(w => { if (t2.has(w)) inter++; });
       const sc = inter / (tk.size + t2.size - inter);
@@ -4181,10 +4197,12 @@
     ubiItems.forEach(u => {
       // si el archivo trae "cliente" (nombre de la persona), tiene prioridad para emparejar
       u.ci = u.id ? clients.findIndex(c => String(c.id || '').trim() === u.id) : -1;
-      if (u.ci < 0 && u.cliente) u.ci = resolverCliente(u.cliente);
-      if (u.ci < 0 && u.cliente) u.ci = mejorCliente(u.cliente);
-      if (u.ci < 0) u.ci = mejorCliente(u.nombre);
-      u.sel = (u.exacta || u.id) && u.ci >= 0;
+      u.mt = u.ci >= 0 ? 'id' : '';
+      if (u.ci < 0 && u.cliente) { u.ci = matchFuerte(u.cliente); if (u.ci >= 0) u.mt = 'nombre'; }
+      if (u.ci < 0) { u.ci = matchFuerte(u.nombre); if (u.ci >= 0) u.mt = 'nombre'; }
+      if (u.ci < 0 && u.cliente) { u.ci = mejorCliente(u.cliente); if (u.ci >= 0) u.mt = 'aprox'; }
+      if (u.ci < 0) { u.ci = mejorCliente(u.nombre); if (u.ci >= 0) u.mt = 'aprox'; }
+      u.sel = u.ci >= 0 && u.mt !== 'aprox' && (u.exacta || u.mt === 'id' || u.mt === 'nombre');
       u.txt = u.ci >= 0 ? clients[u.ci].name : (u.cliente || '');
     });
     renderUbicaciones();
