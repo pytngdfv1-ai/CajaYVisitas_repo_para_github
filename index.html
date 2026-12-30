@@ -186,6 +186,13 @@
         </div>
         <input type="file" id="menuFileInput" accept="application/pdf,image/*,.json,application/json" class="hidden" onchange="handleMenuFile(this)">
 
+        <div class="space-y-1">
+          <textarea id="pegarJson" rows="2" placeholder="Pegá acá el JSON copiado de la otra app" class="w-full bg-brand-bg border border-brand-border rounded-lg px-2 py-1 text-xs font-mono"></textarea>
+          <div class="flex gap-2">
+            <button onclick="pegarLiquidacion(false)" class="flex-1 bg-brand-bg border border-brand-border hover:border-brand-accent rounded-lg py-2 text-[10px] font-mono uppercase"><i class="fa-solid fa-paste"></i> Cargar JSON pegado</button>
+            <button onclick="pegarLiquidacion(true)" class="flex-1 bg-brand-bg border border-brand-border hover:border-brand-accent rounded-lg py-2 text-[10px] font-mono uppercase">Pegar del portapapeles</button>
+          </div>
+        </div>
         <button onclick="liquidacionManual()" class="w-full bg-brand-bg border border-brand-border hover:border-brand-accent rounded-lg py-2 text-[10px] font-mono uppercase"><i class="fa-solid fa-pen"></i> Cargar liquidacion a mano (elegis el dia)</button>
         <datalist id="clientesDL"></datalist>
         <label class="flex items-center gap-2 text-[11px] text-brand-textMuted"><input type="checkbox" id="cargaDirecta" checked onchange="try{localStorage.setItem('carga_directa_off', this.checked ? '' : '1')}catch(e){}"> Carga directa si la suma coincide con el total y la fecha es confiable</label>
@@ -3863,6 +3870,17 @@
       document.getElementById('menuDateSource').textContent = 'El JSON no trae fecha: elegila';
     }
     mostrarRevisionDatos({ rows, total: isFinite(tot) ? tot : null });
+  }
+  async function pegarLiquidacion(desdePortapapeles) {
+    const ta = document.getElementById('pegarJson');
+    let t = ta.value;
+    if (desdePortapapeles || !t.trim()) {
+      try { t = await navigator.clipboard.readText(); } catch (e) { if (!t.trim()) { setMenuStatus('No pude leer el portapapeles: pega el texto en el cuadro.', true); return; } }
+    }
+    t = String(t || '').trim().replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '').trim();
+    if (!t) { setMenuStatus('No hay texto para cargar.', true); return; }
+    ta.value = '';
+    procesarLiquidacionJSON(t, '');
   }
   function liquidacionManual() {
     ensureVisitas();
