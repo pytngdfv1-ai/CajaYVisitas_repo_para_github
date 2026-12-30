@@ -181,11 +181,13 @@
 
         <div id="menuDropzone" class="menu-dropzone rounded-xl p-6 text-center cursor-pointer" onclick="document.getElementById('menuFileInput').click()">
           <i data-lucide="image-plus" class="w-8 h-8 mx-auto text-brand-textMuted mb-2"></i>
-          <p class="text-xs text-brand-textMuted">Arrastra o toca para subir un PDF o foto del reporte</p>
+          <p class="text-xs text-brand-textMuted">Arrastra o toca para subir un PDF, foto o JSON de liquidacion</p>
           <p class="text-[10px] text-brand-textMuted mt-1">Fecha: EXIF, luego nombre de archivo, luego fecha de modificacion. Se descartan lineas sin nombre y el total (bajo =====).</p>
         </div>
-        <input type="file" id="menuFileInput" accept="application/pdf,image/*" class="hidden" onchange="handleMenuFile(this)">
+        <input type="file" id="menuFileInput" accept="application/pdf,image/*,.json,application/json" class="hidden" onchange="handleMenuFile(this)">
 
+        <button onclick="liquidacionManual()" class="w-full bg-brand-bg border border-brand-border hover:border-brand-accent rounded-lg py-2 text-[10px] font-mono uppercase"><i class="fa-solid fa-pen"></i> Cargar liquidacion a mano (elegis el dia)</button>
+        <datalist id="clientesDL"></datalist>
         <label class="flex items-center gap-2 text-[11px] text-brand-textMuted"><input type="checkbox" id="cargaDirecta" checked onchange="try{localStorage.setItem('carga_directa_off', this.checked ? '' : '1')}catch(e){}"> Carga directa si la suma coincide con el total y la fecha es confiable</label>
         <div id="menuStatus" class="text-xs font-mono"></div>
 
@@ -3735,6 +3737,13 @@
   async function handleMenuFile(inputEl) {
     const file = inputEl.files[0];
     if (!file) return;
+    if (/\.json$/i.test(file.name) || file.type === 'application/json') {
+      const rd = new FileReader();
+      rd.onload = e => procesarLiquidacionJSON(e.target.result, file.name);
+      rd.readAsText(file);
+      inputEl.value = '';
+      return;
+    }
     setMenuStatus('Detectando fecha...', false);
     const det = await detectarFechaImagen(file);
     fechaConfiable = /^EXIF|nombre/.test(det.source);
@@ -3821,8 +3830,54 @@
   }
   function recalcSugerencia(r) { r.sug = sugerirCliente(r.client); if (!r.sug) r.unir = false; }
 
+  function fechaDeTexto(t) {
+    t = String(t || '');
+    let m = t.match(/(\d{4})-(\d{2})-(\d{2})/); if (m) return `${m[1]}-${m[2]}-${m[3]}`;
+    m = t.match(/(\d{2})[-_.\/](\d{2})[-_.\/](\d{4})/); if (m) return `${m[3]}-${m[2]}-${m[1]}`;
+    return '';
+  }
+  function procesarLiquidacionJSON(text, fileName) {
+    let d;
+    try { d = JSON.parse(text); } catch (e) { setMenuStatus('JSON invalido.', true); return; }
+    const docs = Array.isArray(d) ? d : (d && d.documentos);
+    if (!Array.isArray(docs) || !docs.length) { setMenuStatus('El JSON no es una liquidacion (falta "documentos").', true); return; }
+    ensureVisitas();
+    const rows = [];
+    docs.forEach(o => {
+      const cod = String(o.codigo || '').trim();
+      const monto = parseFloat(String(o.contado_rec != null ? o.contado_rec : o.monto).replace(',', '.'));
+      if (!isFinite(monto)) return;
+      const c = cod ? clients.find(x => String(x.id || '').trim() === cod) : null;
+      const nom = c ? c.name : limpiarNombre(String(o.cliente || '')).trim().toUpperCase();
+      rows.push({ client: nom || 'CLIENTE EVENTUAL', amount: monto, cod: (cod && cod !== '3325') ? cod : '' });
+    });
+    if (!rows.length) { setMenuStatus('No hay filas validas en el JSON.', true); return; }
+    const tot = parseFloat(d && d.total);
+    const iso = fechaDeTexto(d && d.fecha) || fechaDeTexto(fileName);
+    if (iso) {
+      fechaConfiable = true;
+      document.getElementById('menuDateInput').value = iso;
+      document.getElementById('menuDateSource').textContent = 'Fecha tomada del JSON / nombre de archivo (revisala)';
+    } else {
+      fechaConfiable = false;
+      document.getElementById('menuDateSource').textContent = 'El JSON no trae fecha: elegila';
+    }
+    mostrarRevisionDatos({ rows, total: isFinite(tot) ? tot : null });
+  }
+  function liquidacionManual() {
+    ensureVisitas();
+    fechaConfiable = false;
+    document.getElementById('menuDateSource').textContent = 'Elegi el dia de la liquidacion';
+    reviewRows = [{ client: '', amount: 0 }]; reviewTotal = null;
+    document.getElementById('reviewPanel').classList.remove('hidden');
+    renderReview(); syncReviewDate();
+    setMenuStatus('Liquidacion manual: elegi el dia y agrega las filas.', false);
+    document.getElementById('reviewPanel').scrollIntoView({ block: 'start' });
+  }
   function mostrarRevision(text) {
-    const r = parseReporte(text);
+    mostrarRevisionDatos(parseReporte(text));
+  }
+  function mostrarRevisionDatos(r) {
     document.getElementById('menuFileInput').value = '';
     if (r.rows.length === 0) { setMenuStatus('No se encontraron filas con nombre e importe.', true); return; }
     ensureVisitas();
@@ -3848,9 +3903,11 @@
 
   function renderReview() {
     const box = document.getElementById('reviewRows');
+    const dl = document.getElementById('clientesDL');
+    if (dl && dl.dataset.n !== String(clients.length)) { dl.innerHTML = clients.map(c => `<option value="${esc((c.name || '').toUpperCase())}">${esc(c.id || '')}</option>`).join(''); dl.dataset.n = String(clients.length); }
     box.innerHTML = reviewRows.map((r, i) => `
       <div class="flex gap-1">
-        <input value="${esc(r.client)}" onchange="editReview(${i},'client',this.value)" class="flex-1 min-w-0 bg-brand-bg border border-brand-border rounded px-2 py-1 text-xs uppercase">
+        <input value="${esc(r.client)}" list="clientesDL" onchange="editReview(${i},'client',this.value)" class="flex-1 min-w-0 bg-brand-bg border border-brand-border rounded px-2 py-1 text-xs uppercase">
         <input value="${esc(r.amount)}" inputmode="decimal" onchange="editReview(${i},'amount',this.value)" class="w-24 bg-brand-bg border border-brand-border rounded px-2 py-1 text-xs text-right">
         <button onclick="delReview(${i})" class="px-2 text-brand-danger">&times;</button>
       </div>
@@ -3910,7 +3967,7 @@
     const iso = document.getElementById('menuDateInput').value;
     if (!iso) { setMenuStatus('Falta la fecha.', true); return; }
     const items = reviewRows
-      .map(r => ({ client: (r.unir && r.sug ? r.sug.name : limpiarNombre(r.client).trim().toUpperCase()) || 'CLIENTE EVENTUAL', amount: +r.amount || 0, alias: (r.unir && r.sug) ? limpiarNombre(r.client).trim() : '', cli: (r.unir && r.sug) ? r.sug : null }));
+      .map(r => ({ client: (r.unir && r.sug ? r.sug.name : limpiarNombre(r.client).trim().toUpperCase()) || 'CLIENTE EVENTUAL', amount: +r.amount || 0, cod: r.cod || '', alias: (r.unir && r.sug) ? limpiarNombre(r.client).trim() : '', cli: (r.unir && r.sug) ? r.sug : null }));
     if (!items.length) { setMenuStatus('No hay filas.', true); return; }
     ensureVisitas();
     tomarSnapshot(`carga ${iso} (${items.length} filas)`);
@@ -3919,9 +3976,13 @@
     persistCaja();
     items.forEach(it => {
       syncClienteAVisitas(it.client, iso);
+      if (it.cod) {
+        const cc = clients.find(x => (x.name || '').trim().toUpperCase() === it.client.trim().toUpperCase());
+        if (cc && !cc.id) cc.id = it.cod;
+      }
       if (it.cli && it.alias) fusionarAliases(it.cli, { name: it.alias });
     });
-    items.forEach(it => { delete it.alias; delete it.cli; });
+    items.forEach(it => { delete it.alias; delete it.cli; delete it.cod; });
     persistVisitas();
     document.getElementById('reviewPanel').classList.add('hidden');
     reviewRows = []; reviewTotal = null;
